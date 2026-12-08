@@ -1,0 +1,18 @@
+{
+  "name": "weilun-ai-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.7.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @workbench/server --filter @workbench/desktop dev",
+    "dev:server": "pnpm --filter @workbench/server dev",
+    "dev:desktop": "pnpm --filter @workbench/desktop dev",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @workbench/contracts build && pnpm --filter @workbench/server build && pnpm --filter @workbench/desktop build",
+    "check": "biome check ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "typescript": "^5.7.3"
+  }
+}
