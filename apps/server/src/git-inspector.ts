@@ -5,19 +5,21 @@ import { WORKSPACE_ROOT } from "./workspace.js";
 
 const execFileAsync = promisify(execFile);
 
-export async function inspectGitWorkspace(): Promise<GitWorkspaceStatus> {
+export async function inspectGitWorkspace(
+  targetDir = WORKSPACE_ROOT,
+): Promise<GitWorkspaceStatus> {
   try {
     const { stdout: branchOut } = await execFileAsync(
       "git",
       ["rev-parse", "--abbrev-ref", "HEAD"],
-      { cwd: WORKSPACE_ROOT },
+      { cwd: targetDir },
     );
     const branch = branchOut.trim() || "main";
 
     const { stdout: statusOut } = await execFileAsync(
       "git",
       ["status", "--porcelain"],
-      { cwd: WORKSPACE_ROOT },
+      { cwd: targetDir },
     );
 
     const changes = statusOut

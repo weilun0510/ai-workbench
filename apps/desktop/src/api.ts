@@ -1,5 +1,6 @@
 import type {
   AcpAgentStatus,
+  AddProjectInput,
   BuiltInMcpServerInfo,
   CanvasDocument,
   CanvasSummary,
@@ -12,6 +13,7 @@ import type {
   MemoryItem,
   NoteDetail,
   NoteSummary,
+  ProjectWorkspace,
   SaveCanvasInput,
   StartTerminalInput,
   TerminalEvent,
@@ -37,6 +39,18 @@ export const workbenchApi = {
   getHealth: () => fetchJson<HealthResponse>("/health"),
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
   getMcpServers: () => fetchJson<BuiltInMcpServerInfo[]>("/mcp/servers"),
+  getProjects: () => fetchJson<ProjectWorkspace[]>("/projects"),
+  pickNativeFolder: () =>
+    fetchJson<{ path: string | null }>("/projects/pick-folder", {
+      method: "POST",
+    }),
+  addProject: (input: AddProjectInput) =>
+    fetchJson<ProjectWorkspace>("/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  removeProject: (id: string) =>
+    fetchJson<{ ok: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   triggerAgyLogin: () =>
     fetchJson<{ started: boolean; command: string }>("/acp/login", {
       method: "POST",
@@ -98,9 +112,18 @@ export const workbenchApi = {
       method: "PUT",
       body: JSON.stringify(input),
     }),
-  getGitStatus: () => fetchJson<GitWorkspaceStatus>("/git/status"),
-  getTerminalScripts: () =>
-    fetchJson<TerminalScriptsDiscovery>("/terminal/scripts"),
+  getGitStatus: (projectId?: string) =>
+    fetchJson<GitWorkspaceStatus>(
+      projectId
+        ? `/git/status?projectId=${encodeURIComponent(projectId)}`
+        : "/git/status",
+    ),
+  getTerminalScripts: (projectId?: string) =>
+    fetchJson<TerminalScriptsDiscovery>(
+      projectId
+        ? `/terminal/scripts?projectId=${encodeURIComponent(projectId)}`
+        : "/terminal/scripts",
+    ),
   startTerminalSession: (input: StartTerminalInput) =>
     fetchJson<TerminalSession>("/terminal/sessions", {
       method: "POST",

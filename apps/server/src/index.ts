@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import {
+  AddProjectInputSchema,
   ChatRunRequestSchema,
   CreateCanvasInputSchema,
   CreateMemoryInputSchema,
@@ -30,6 +31,13 @@ import {
   toggleMemoryPin,
 } from "./memory-store.js";
 import { listWorkspaceNotes, readNoteBySlug } from "./notes-reader.js";
+import {
+  addProject,
+  getProjectOrDefault,
+  listProjects,
+  pickNativeFolder,
+  removeProject,
+} from "./project-store.js";
 import {
   discoverWorkspaceScripts,
   startTerminalSession,
@@ -74,6 +82,36 @@ app.get("/api/agents", (c) => {
 
 app.get("/api/mcp/servers", (c) => {
   return c.json(listBuiltInMcpServers());
+});
+
+app.get("/api/projects", async (c) => {
+  const projects = await listProjects();
+  return c.json(projects);
+});
+
+app.post("/api/projects/pick-folder", async (c) => {
+  const selectedPath = await pickNativeFolder();
+  return c.json({ path: selectedPath });
+});
+
+app.post("/api/projects", async (c) => {
+  const body = await c.req.json();
+  const parsed = AddProjectInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  try {
+    const project = await addProject(parsed.data);
+    return c.json(project, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.delete("/api/projects/:id", async (c) => {
+  const ok = await removeProject(c.req.param("id"));
+  return c.json({ ok });
 });
 
 app.post("/api/acp/login", (c) => {
@@ -192,12 +230,14 @@ app.put("/api/canvases/:id", async (c) => {
 });
 
 app.get("/api/git/status", async (c) => {
-  const status = await inspectGitWorkspace();
+  const project = await getProjectOrDefault(c.req.query("projectId"));
+  const status = await inspectGitWorkspace(project.path);
   return c.json(status);
 });
 
 app.get("/api/terminal/scripts", async (c) => {
-  const discovery = await discoverWorkspaceScripts();
+  const project = await getProjectOrDefault(c.req.query("projectId"));
+  const discovery = await discoverWorkspaceScripts(project.path);
   return c.json(discovery);
 });
 
@@ -208,9 +248,11 @@ app.post("/api/terminal/sessions", async (c) => {
     return c.json({ error: parsed.error.flatten() }, 400);
   }
   try {
+    const project = await getProjectOrDefault(parsed.data.projectId);
     const session = await startTerminalSession(
       parsed.data.script,
       parsed.data.contentHash,
+      project.path,
     );
     return c.json(session, 201);
   } catch (err) {

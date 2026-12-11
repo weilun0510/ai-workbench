@@ -5,7 +5,10 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Folder,
   FolderGit2,
+  FolderOpen,
+  FolderPlus,
   GitBranch,
   Globe,
   LogIn,
@@ -22,6 +25,7 @@ import {
   Sun,
   Terminal,
   Wrench,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workbenchApi } from "./api";
@@ -48,6 +52,22 @@ interface ChatMessageItem {
   timestamp: string;
 }
 
+interface ChatThread {
+  id: string;
+  projectId: string;
+  title: string;
+  messages: ChatMessageItem[];
+}
+
+function makeWelcomeMessage(projectName: string): ChatMessageItem {
+  return {
+    id: `welcome_${Date.now()}`,
+    role: "assistant",
+    content: `当前工作项目：**${projectName}**。\n\n• 已接入本机 Antigravity CLI (\`agy acp\`)，首轮对话自动前置注入 Pinned 记忆；\n• 自动挂载跨项目内置 MCP 三件套（\`workbench_memory\` / \`workbench_notes\` / \`workbench_canvas\`）。`,
+    timestamp: "就绪",
+  };
+}
+
 function nowTimeLabel() {
   return new Date().toLocaleTimeString("zh-CN", {
     hour: "2-digit",
@@ -62,24 +82,29 @@ export function App() {
   const [rightWidthPct, setRightWidthPct] = useState(50);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
+  // 多项目与每项目独立会话线程状态
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    null,
+  );
+  const [showAddProject, setShowAddProject] = useState(false);
+  const [manualProjectPath, setManualProjectPath] = useState("");
+  const [addProjectError, setAddProjectError] = useState<string | null>(null);
+  const [threadsByProject, setThreadsByProject] = useState<
+    Record<string, ChatThread[]>
+  >({});
+  const [activeThreadIdByProject, setActiveThreadIdByProject] = useState<
+    Record<string, string>
+  >({});
+
   // ACP 对话状态
-  const [conversationId, setConversationId] = useState(() => `conv_${Date.now()}`);
   const [chatInput, setChatInput] = useState("");
   const [permissionMode, setPermissionMode] = useState<"auto" | "full">("auto");
   const [isStreamingChat, setIsStreamingChat] = useState(false);
-  const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
+  const [expandedTraceIds, setExpandedTraceIds] = useState<
+    Record<string, boolean>
+  >({});
   const chatAbortRef = useRef<AbortController | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
-
-  const [messages, setMessages] = useState<ChatMessageItem[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "工作台已接入标准 ACP (Agent Client Protocol) 协议，默认驱动本机 Antigravity CLI (`agy acp`)。\n\n• 每次新对话的首轮请求会自动前置注入你的 Pinned 常驻记忆；\n• 右侧支持原生 Tauri 子 WebView 浏览器、HTTP NDJSON 终端、Markdown 知识库与 Git 验收。",
-      timestamp: "就绪",
-    },
-  ]);
 
   // 记忆新增表单
   const [memTitle, setMemTitle] = useState("");
@@ -119,6 +144,76 @@ export function App() {
     queryKey: ["mcp-servers"],
     queryFn: workbenchApi.getMcpServers,
   });
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: workbenchApi.getProjects,
+  });
+
+  const activeProject =
+    projectsQuery.data?.find((p) => p.id === selectedProjectId) ??
+    projectsQuery.data?.[0] ??
+    null;
+  const activeProjectId = activeProject?.id ?? "ws_weilun_primary";
+  const activeProjectName = activeProject?.name ?? "ai-workbench";
+
+  // 确保每个项目至少有一个默认会话线程
+  const projectThreads = threadsByProject[activeProjectId] ?? [
+    {
+      id: `conv_${activeProjectId}_default`,
+      projectId: activeProjectId,
+      title: "默认对话",
+      messages: [makeWelcomeMessage(activeProjectName)],
+    },
+  ];
+  const activeThreadId =
+    activeThreadIdByProject[activeProjectId] ?? projectThreads[0]?.id ?? `conv_${activeProjectId}_default`;
+  const activeThread =
+    projectThreads.find((t) => t.id === activeThreadId) ?? projectThreads[0];
+  const messages = activeThread?.messages ?? [];
+
+  const updateThreadMessages = useCallback(
+    (
+      projId: string,
+      threadId: string,
+      updater: (prev: ChatMessageItem[]) => ChatMessageItem[],
+      nextTitle?: string,
+    ) => {
+      setThreadsByProject((prev) => {
+        const currentList = prev[projId] ?? [
+          {
+            id: threadId,
+            projectId: projId,
+            title: "默认对话",
+            messages: [makeWelcomeMessage(activeProjectName)],
+          },
+        ];
+        const exists = currentList.some((t) => t.id === threadId);
+        const updatedList = exists
+          ? currentList.map((t) =>
+              t.id === threadId
+                ? {
+                    ...t,
+                    title:
+                      nextTitle && t.title === "默认对话" ? nextTitle : t.title,
+                    messages: updater(t.messages),
+                  }
+                : t,
+            )
+          : [
+              ...currentList,
+              {
+                id: threadId,
+                projectId: projId,
+                title: nextTitle ?? "新对话",
+                messages: updater([]),
+              },
+            ];
+        return { ...prev, [projId]: updatedList };
+      });
+    },
+    [activeProjectName],
+  );
+
   const memoriesQuery = useQuery({
     queryKey: ["memories"],
     queryFn: workbenchApi.getMemories,
@@ -128,13 +223,13 @@ export function App() {
     queryFn: workbenchApi.getNotes,
   });
   const gitQuery = useQuery({
-    queryKey: ["git-status"],
-    queryFn: workbenchApi.getGitStatus,
+    queryKey: ["git-status", activeProjectId],
+    queryFn: () => workbenchApi.getGitStatus(activeProjectId),
     refetchInterval: 5_000,
   });
   const scriptsQuery = useQuery({
-    queryKey: ["terminal-scripts"],
-    queryFn: workbenchApi.getTerminalScripts,
+    queryKey: ["terminal-scripts", activeProjectId],
+    queryFn: () => workbenchApi.getTerminalScripts(activeProjectId),
   });
 
   const currentSlug = selectedNoteSlug ?? notesQuery.data?.[0]?.slug ?? null;
@@ -165,6 +260,43 @@ export function App() {
   const agyLoginMutation = useMutation({
     mutationFn: workbenchApi.triggerAgyLogin,
   });
+
+  const addProjectMutation = useMutation({
+    mutationFn: workbenchApi.addProject,
+    onSuccess: (created) => {
+      setManualProjectPath("");
+      setAddProjectError(null);
+      setShowAddProject(false);
+      setSelectedProjectId(created.id);
+      setMainMode("chat");
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+    onError: (err) => {
+      setAddProjectError(err instanceof Error ? err.message : String(err));
+    },
+  });
+
+  const removeProjectMutation = useMutation({
+    mutationFn: workbenchApi.removeProject,
+    onSuccess: (_, deletedId) => {
+      if (selectedProjectId === deletedId) {
+        setSelectedProjectId(null);
+      }
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+
+  const handlePickNativeFolder = async () => {
+    setAddProjectError(null);
+    try {
+      const { path: picked } = await workbenchApi.pickNativeFolder();
+      if (picked) {
+        addProjectMutation.mutate({ path: picked });
+      }
+    } catch (err) {
+      setAddProjectError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -243,6 +375,7 @@ export function App() {
     setTerminalLogs(`$ pnpm run ${scriptName}\n`);
     try {
       const session = await workbenchApi.startTerminalSession({
+        projectId: activeProjectId,
         script: scriptName,
         contentHash: discovery.contentHash,
       });
@@ -300,18 +433,29 @@ export function App() {
   const handleNewChat = async () => {
     chatAbortRef.current?.abort();
     setIsStreamingChat(false);
-    await workbenchApi.resetChatSession(conversationId).catch(() => {});
-    const nextId = `conv_${Date.now()}`;
-    setConversationId(nextId);
+    const nextId = `conv_${activeProjectId}_${Date.now()}`;
+    const newThread: ChatThread = {
+      id: nextId,
+      projectId: activeProjectId,
+      title: "新对话",
+      messages: [
+        {
+          id: `welcome_${nextId}`,
+          role: "assistant",
+          content: `已在项目「${activeProjectName}」下开启全新干净的 ACP 上下文会话，首条指令将自动前置挂载你的 Pinned 常驻记忆。`,
+          timestamp: nowTimeLabel(),
+        },
+      ],
+    };
+    setThreadsByProject((prev) => ({
+      ...prev,
+      [activeProjectId]: [newThread, ...(prev[activeProjectId] ?? projectThreads)],
+    }));
+    setActiveThreadIdByProject((prev) => ({
+      ...prev,
+      [activeProjectId]: nextId,
+    }));
     setMainMode("chat");
-    setMessages([
-      {
-        id: `welcome_${nextId}`,
-        role: "assistant",
-        content: "已开启全新的干净 ACP 上下文会话，首条指令将自动前置挂载你的 Pinned 常驻记忆。",
-        timestamp: nowTimeLabel(),
-      },
-    ]);
   };
 
   const handleStopChat = () => {
@@ -323,25 +467,33 @@ export function App() {
     const prompt = chatInput.trim();
     if (!prompt || isStreamingChat) return;
 
+    const targetProjectId = activeProjectId;
+    const targetThreadId = activeThreadId;
     const userMsgId = `u_${Date.now()}`;
     const assistantMsgId = `a_${Date.now() + 1}`;
     const time = nowTimeLabel();
+    const inferredTitle = prompt.slice(0, 18);
 
     setChatInput("");
     setIsStreamingChat(true);
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, role: "user", content: prompt, timestamp: time },
-      {
-        id: assistantMsgId,
-        role: "assistant",
-        content: "",
-        thought: "",
-        tools: [],
-        streaming: true,
-        timestamp: time,
-      },
-    ]);
+    updateThreadMessages(
+      targetProjectId,
+      targetThreadId,
+      (prev) => [
+        ...prev,
+        { id: userMsgId, role: "user", content: prompt, timestamp: time },
+        {
+          id: assistantMsgId,
+          role: "assistant",
+          content: "",
+          thought: "",
+          tools: [],
+          streaming: true,
+          timestamp: time,
+        },
+      ],
+      inferredTitle,
+    );
 
     const controller = new AbortController();
     chatAbortRef.current = controller;
@@ -349,13 +501,14 @@ export function App() {
     try {
       await workbenchApi.streamChatRun(
         {
-          conversationId,
+          conversationId: targetThreadId,
+          projectId: targetProjectId,
           agentId: "antigravity-acp",
           prompt,
           permissionMode,
         },
         (ev) => {
-          setMessages((prev) =>
+          updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
               if (ev.type === "text") {
@@ -408,7 +561,7 @@ export function App() {
     } catch (err) {
       if (!controller.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
-        setMessages((prev) =>
+        updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
               ? { ...m, content: message, streaming: false }
@@ -418,7 +571,7 @@ export function App() {
       }
     } finally {
       setIsStreamingChat(false);
-      setMessages((prev) =>
+      updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
         prev.map((m) =>
           m.id === assistantMsgId ? { ...m, streaming: false } : m,
         ),
@@ -465,7 +618,7 @@ export function App() {
       <aside
         className={`flex w-56 shrink-0 flex-col justify-between border-r ${theme.sidebar}`}
       >
-        <div>
+        <div className="flex min-h-0 flex-1 flex-col">
           <div
             data-tauri-drag-region
             className="flex h-11 items-center justify-end px-3"
@@ -528,43 +681,166 @@ export function App() {
             </button>
           </div>
 
-          <div className="mt-5 px-3">
-            <div className={`mb-2 text-[11px] font-medium ${theme.subtle}`}>
-              项目工作区
+          <div className="mt-5 flex-1 overflow-y-auto px-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className={`text-[11px] font-medium ${theme.subtle}`}>
+                项目 ({projectsQuery.data?.length ?? 1})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddProjectError(null);
+                  setShowAddProject((v) => !v);
+                }}
+                className={`rounded p-1 transition ${theme.hoverItem}`}
+                title="添加本地项目文件夹"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium">
-                <FolderGit2 className="h-3.5 w-3.5 text-emerald-500" />
-                <span>{healthQuery.data?.workspaceName ?? "ai-workbench"}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMainMode("chat")}
-                className={`flex w-full items-center justify-between rounded-lg py-1.5 pr-2 pl-7 text-xs transition ${
-                  mainMode === "chat" ? theme.activeItem : theme.hoverItem
-                }`}
+
+            {showAddProject && (
+              <div
+                className={`mb-3 space-y-2 rounded-lg border p-2.5 text-xs ${theme.surface}`}
               >
-                <span className="truncate">Antigravity ACP</span>
-                <span
-                  className={`text-[10px] ${
-                    agyAgent?.installed ? "text-emerald-500" : theme.subtle
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => void handlePickNativeFolder()}
+                  disabled={addProjectMutation.isPending}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
                 >
-                  {agyAgent?.installed ? "就绪" : "待装"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("git")}
-                className={`flex w-full items-center justify-between rounded-lg py-1.5 pr-2 pl-7 text-xs transition ${
-                  rightTab === "git" ? theme.activeItem : theme.hoverItem
-                }`}
-              >
-                <span className="truncate">Git 变更验收</span>
-                <span className="font-mono text-[10px] text-amber-500">
-                  {gitQuery.data?.changes.length ?? 0}
-                </span>
-              </button>
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>选择本机文件夹</span>
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!manualProjectPath.trim()) return;
+                    addProjectMutation.mutate({ path: manualProjectPath });
+                  }}
+                  className="space-y-1.5"
+                >
+                  <input
+                    value={manualProjectPath}
+                    onChange={(e) => setManualProjectPath(e.target.value)}
+                    placeholder="或粘贴路径如 ~/Projects/app"
+                    className={`w-full rounded border px-2 py-1 font-mono text-[11px] outline-none ${theme.input}`}
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddProject(false)}
+                      className={`px-1.5 py-0.5 text-[11px] ${theme.muted}`}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        !manualProjectPath.trim() ||
+                        addProjectMutation.isPending
+                      }
+                      className={`rounded border px-2 py-0.5 text-[11px] font-medium ${theme.panel}`}
+                    >
+                      添加
+                    </button>
+                  </div>
+                </form>
+                {addProjectError && (
+                  <p className="text-[11px] text-red-500">{addProjectError}</p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              {projectsQuery.data?.map((proj) => {
+                const isSelected = proj.id === activeProjectId;
+                const threads = threadsByProject[proj.id] ?? [
+                  {
+                    id: `conv_${proj.id}_default`,
+                    projectId: proj.id,
+                    title: "默认对话",
+                    messages: [],
+                  },
+                ];
+                return (
+                  <div key={proj.id} className="space-y-0.5">
+                    <div
+                      className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
+                        isSelected
+                          ? "font-medium"
+                          : theme.hoverItem
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedProjectId(proj.id);
+                          setMainMode("chat");
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        title={proj.path}
+                      >
+                        {isSelected ? (
+                          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        ) : (
+                          <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        )}
+                        <span className="truncate">{proj.name}</span>
+                      </button>
+                      {!proj.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => removeProjectMutation.mutate(proj.id)}
+                          className="hidden rounded p-0.5 text-zinc-400 hover:text-red-500 group-hover:block"
+                          title="从工作台列表移除（不会删除硬盘文件）"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    {isSelected && (
+                      <div className="space-y-0.5 pl-4">
+                        {threads.map((thread) => (
+                          <button
+                            key={thread.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveThreadIdByProject((prev) => ({
+                                ...prev,
+                                [proj.id]: thread.id,
+                              }));
+                              setMainMode("chat");
+                            }}
+                            className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-xs transition ${
+                              mainMode === "chat" && thread.id === activeThreadId
+                                ? theme.activeItem
+                                : theme.hoverItem
+                            }`}
+                          >
+                            <span className="truncate">{thread.title}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setRightTab("git")}
+                          className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs transition ${
+                            rightTab === "git"
+                              ? theme.activeItem
+                              : theme.hoverItem
+                          }`}
+                        >
+                          <span className="truncate">Git 变更验收</span>
+                          <span className="font-mono text-[10px] text-amber-500">
+                            {gitQuery.data?.changes.length ?? 0}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -622,11 +898,11 @@ export function App() {
           className={`flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs ${theme.panel}`}
         >
           <div className="flex items-center gap-2 font-medium">
-            <span>{healthQuery.data?.workspaceName ?? "ai-workbench"}</span>
+            <span>{activeProjectName}</span>
             <span className={theme.subtle}>/</span>
-            <span>
+            <span className="max-w-[200px] truncate">
               {mainMode === "chat"
-                ? "Antigravity ACP 实时对话"
+                ? activeThread?.title ?? "默认对话"
                 : "记忆与 ACP 调度中心"}
             </span>
           </div>

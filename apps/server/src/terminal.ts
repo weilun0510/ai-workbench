@@ -1,19 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import type {
   TerminalEvent,
   TerminalScriptsDiscovery,
   TerminalSession,
 } from "@workbench/contracts";
-import { WORKSPACE_ROOT, resolveSafeWorkspacePath } from "./workspace.js";
-
-/**
- * 对齐波波《AI 编程实践》第 96 篇 workbench-24-terminal-workspace：
- * - 扫描根 package.json 并校验 contentHash
- * - 使用 shell: false + detached: true 结构化拉起脚本，杜绝命令拼接注入
- * - 通过 HTTP NDJSON 流式推送 stdout/stderr，支持 256 KiB 历史回放与 POSIX 进程组清理
- */
+import { WORKSPACE_ROOT } from "./workspace.js";
 
 const MAX_HISTORY_BYTES = 256 * 1024;
 const ALLOWED_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER"];
@@ -47,23 +41,49 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-export async function discoverWorkspaceScripts(): Promise<TerminalScriptsDiscovery> {
-  const pkgPath = resolveSafeWorkspacePath("package.json");
-  const raw = await fs.readFile(pkgPath, "utf-8");
-  const contentHash = createHash("sha256").update(raw).digest("hex");
-  const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
-  const scriptsObj = parsed.scripts ?? {};
-  const scripts = Object.entries(scriptsObj)
-    .slice(0, 100)
-    .map(([name, command]) => ({ name, command }));
-  return { contentHash, scripts };
+async function detectPackageManager(projectDir: string): Promise<string> {
+  const checks: Array<[string, string]> = [
+    ["pnpm-lock.yaml", "pnpm"],
+    ["yarn.lock", "yarn"],
+    ["package-lock.json", "npm"],
+  ];
+  for (const [lockfile, bin] of checks) {
+    try {
+      await fs.access(path.join(projectDir, lockfile));
+      return bin;
+    } catch {
+      // continue
+    }
+  }
+  return "pnpm";
+}
+
+export async function discoverWorkspaceScripts(
+  projectDir = WORKSPACE_ROOT,
+): Promise<TerminalScriptsDiscovery> {
+  const pkgPath = path.join(projectDir, "package.json");
+  try {
+    const raw = await fs.readFile(pkgPath, "utf-8");
+    const contentHash = createHash("sha256").update(raw).digest("hex");
+    const parsed = JSON.parse(raw) as { scripts?: Record<string, string> };
+    const scriptsObj = parsed.scripts ?? {};
+    const scripts = Object.entries(scriptsObj)
+      .slice(0, 100)
+      .map(([name, command]) => ({ name, command }));
+    return { contentHash, scripts };
+  } catch {
+    return { contentHash: "none", scripts: [] };
+  }
 }
 
 function pushEvent(managed: ManagedSession, event: TerminalEvent) {
   const serializedLen = Buffer.byteLength(JSON.stringify(event), "utf-8");
   managed.history.push(event);
   managed.historyBytes += serializedLen;
-  while (managed.historyBytes > MAX_HISTORY_BYTES && managed.history.length > 1) {
+  while (
+    managed.historyBytes > MAX_HISTORY_BYTES &&
+    managed.history.length > 1
+  ) {
     const removed = managed.history.shift();
     if (removed) {
       managed.historyBytes -= Buffer.byteLength(
@@ -80,8 +100,9 @@ function pushEvent(managed: ManagedSession, event: TerminalEvent) {
 export async function startTerminalSession(
   script: string,
   expectedHash: string,
+  projectDir = WORKSPACE_ROOT,
 ): Promise<TerminalSession> {
-  const discovery = await discoverWorkspaceScripts();
+  const discovery = await discoverWorkspaceScripts(projectDir);
   if (discovery.contentHash !== expectedHash) {
     throw new Error("package.json 已发生变化，请刷新脚本列表后重试");
   }
@@ -89,6 +110,7 @@ export async function startTerminalSession(
     throw new Error(`未找到受控脚本: ${script}`);
   }
 
+  const pkgManager = await detectPackageManager(projectDir);
   const id = `term_${randomUUID().slice(0, 8)}`;
   const session: TerminalSession = {
     id,
@@ -98,8 +120,8 @@ export async function startTerminalSession(
     startedAt: new Date().toISOString(),
   };
 
-  const child = spawn("pnpm", ["run", script], {
-    cwd: WORKSPACE_ROOT,
+  const child = spawn(pkgManager, ["run", script], {
+    cwd: projectDir,
     shell: false,
     detached: process.platform !== "win32",
     windowsHide: true,

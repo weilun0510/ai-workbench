@@ -10,6 +10,7 @@ import type {
 } from "@workbench/contracts";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import { listMemories } from "./memory-store.js";
+import { getProjectOrDefault } from "./project-store.js";
 import { WORKSPACE_ROOT } from "./workspace.js";
 
 const serverSrcDir = path.dirname(fileURLToPath(import.meta.url));
@@ -69,6 +70,8 @@ function getBuiltInAcpMcpServers(): acp.McpServer[] {
 interface ManagedAcpConversation {
   agentId: string;
   agentName: string;
+  projectId: string;
+  projectPath: string;
   child: ChildProcess;
   connection: acp.ClientConnection;
   session: acp.ActiveSession;
@@ -122,10 +125,17 @@ function getAgentCommand(agentId: string): {
 async function getOrCreateConversation(
   conversationId: string,
   agentId: string,
+  projectId: string,
+  projectPath: string,
   permissionMode: "auto" | "full",
 ): Promise<ManagedAcpConversation> {
   const existing = activeConversations.get(conversationId);
-  if (existing && existing.agentId === agentId && !existing.child.killed) {
+  if (
+    existing &&
+    existing.agentId === agentId &&
+    existing.projectId === projectId &&
+    !existing.child.killed
+  ) {
     existing.permissionMode = permissionMode;
     return existing;
   }
@@ -136,7 +146,7 @@ async function getOrCreateConversation(
 
   const spec = getAgentCommand(agentId);
   const child = spawn(spec.binaryPath, spec.args, {
-    cwd: WORKSPACE_ROOT,
+    cwd: projectPath,
     env: buildChildEnv(),
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -203,7 +213,7 @@ async function getOrCreateConversation(
       },
     });
 
-    let sessionBuilder = connection.agent.buildSession(WORKSPACE_ROOT);
+    let sessionBuilder = connection.agent.buildSession(projectPath);
     for (const mcpServer of getBuiltInAcpMcpServers()) {
       sessionBuilder = sessionBuilder.withMcpServer(mcpServer);
     }
@@ -212,6 +222,8 @@ async function getOrCreateConversation(
     const managed: ManagedAcpConversation = {
       agentId,
       agentName: spec.name,
+      projectId,
+      projectPath,
       child,
       connection,
       session,
@@ -264,12 +276,15 @@ export async function runAcpPromptStream(
   abortSignal: AbortSignal,
 ): Promise<void> {
   const pinnedMemories = (await listMemories()).filter((m) => m.pinned);
+  const project = await getProjectOrDefault(req.projectId);
 
   let managed: ManagedAcpConversation;
   try {
     managed = await getOrCreateConversation(
       req.conversationId,
       req.agentId,
+      project.id,
+      project.path,
       req.permissionMode,
     );
   } catch (err) {

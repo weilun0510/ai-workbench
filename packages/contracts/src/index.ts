@@ -1,6 +1,24 @@
 import { z } from "zod";
 
 /**
+ * 0. 多项目工作区注册表契约 (对齐波波 Nook projectId 白名单边界)
+ */
+export const ProjectWorkspaceSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  path: z.string().min(1),
+  isDefault: z.boolean().default(false),
+  createdAt: z.string(),
+});
+export type ProjectWorkspace = z.infer<typeof ProjectWorkspaceSchema>;
+
+export const AddProjectInputSchema = z.object({
+  path: z.string().min(1, "项目目录路径不能为空"),
+  name: z.string().optional(),
+});
+export type AddProjectInput = z.infer<typeof AddProjectInputSchema>;
+
+/**
  * 1. 跨项目/跨 Agent 记忆契约 (Memory MCP 底层数据模型)
  */
 export const MemoryCategorySchema = z.enum([
@@ -63,6 +81,7 @@ export type BuiltInMcpServerInfo = z.infer<typeof BuiltInMcpServerInfoSchema>;
  */
 export const ChatRunRequestSchema = z.object({
   conversationId: z.string().min(1),
+  projectId: z.string().optional(),
   agentId: z.string().default("antigravity-acp"),
   prompt: z.string().min(1, "指令不能为空"),
   permissionMode: z.enum(["auto", "full"]).default("auto"),
@@ -172,6 +191,7 @@ export type TerminalScriptsDiscovery = z.infer<
 >;
 
 export const StartTerminalInputSchema = z.object({
+  projectId: z.string().optional(),
   script: z.string().min(1),
   contentHash: z.string().min(1),
 });
