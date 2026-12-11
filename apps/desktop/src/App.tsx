@@ -11,6 +11,7 @@ import {
   LogIn,
   MessageSquarePlus,
   Moon,
+  PenTool,
   Pin,
   Play,
   Plug,
@@ -24,10 +25,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workbenchApi } from "./api";
+import { CanvasWorkspace } from "./components/CanvasWorkspace";
 import { isTauriRuntime, nativeBrowserClient } from "./lib/browser-client";
 
 type MainMode = "chat" | "customize";
-type RightTab = "browser" | "terminal" | "notes" | "git";
+type RightTab = "browser" | "terminal" | "notes" | "canvas" | "git";
 
 interface ToolTraceItem {
   toolCallId: string;
@@ -425,6 +427,8 @@ export function App() {
       queryClient.invalidateQueries({ queryKey: ["memories"] });
       queryClient.invalidateQueries({ queryKey: ["notes"] });
       queryClient.invalidateQueries({ queryKey: ["note"] });
+      queryClient.invalidateQueries({ queryKey: ["canvases"] });
+      queryClient.invalidateQueries({ queryKey: ["canvas"] });
       queryClient.invalidateQueries({ queryKey: ["health"] });
     }
   };
@@ -501,6 +505,16 @@ export function App() {
             >
               <BookOpen className="h-4 w-4" />
               <span>笔记知识库</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("canvas")}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                rightTab === "canvas" ? theme.activeItem : theme.hoverItem
+              }`}
+            >
+              <PenTool className="h-4 w-4" />
+              <span>无限画布</span>
             </button>
             <button
               type="button"
@@ -1001,6 +1015,7 @@ export function App() {
           {(
             [
               { id: "notes", label: "知识库.md", icon: BookOpen },
+              { id: "canvas", label: "画布", icon: PenTool },
               { id: "browser", label: "内置浏览器", icon: Globe },
               { id: "terminal", label: "终端 dev", icon: Terminal },
               { id: "git", label: "Git", icon: GitBranch },
@@ -1131,6 +1146,8 @@ export function App() {
             </div>
           </div>
         )}
+
+        {rightTab === "canvas" && <CanvasWorkspace dark={dark} />}
 
         {rightTab === "notes" && (
           <div className="flex flex-1 overflow-hidden">

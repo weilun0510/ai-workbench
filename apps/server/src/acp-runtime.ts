@@ -33,6 +33,13 @@ export function listBuiltInMcpServers(): BuiltInMcpServerInfo[] {
       tools: ["list_notes", "read_note", "write_note"],
       enabled: true,
     },
+    {
+      name: "workbench_canvas",
+      description: "Excalidraw 无限画布语义读取与架构图生成服务",
+      transport: "stdio",
+      tools: ["list_canvases", "read_canvas", "draw_diagram"],
+      enabled: true,
+    },
   ];
 }
 
@@ -48,6 +55,12 @@ function getBuiltInAcpMcpServers(): acp.McpServer[] {
       name: "workbench_notes",
       command: process.execPath,
       args: [tsxCliPath, mcpEntryPath, "--server", "notes"],
+      env: [{ name: "WORKBENCH_ROOT", value: WORKSPACE_ROOT }],
+    },
+    {
+      name: "workbench_canvas",
+      command: process.execPath,
+      args: [tsxCliPath, mcpEntryPath, "--server", "canvas"],
       env: [{ name: "WORKBENCH_ROOT", value: WORKSPACE_ROOT }],
     },
   ];

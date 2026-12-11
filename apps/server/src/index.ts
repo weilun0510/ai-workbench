@@ -1,7 +1,9 @@
 import { serve } from "@hono/node-server";
 import {
   ChatRunRequestSchema,
+  CreateCanvasInputSchema,
   CreateMemoryInputSchema,
+  SaveCanvasInputSchema,
   StartTerminalInputSchema,
 } from "@workbench/contracts";
 import { Hono } from "hono";
@@ -14,6 +16,12 @@ import {
   runAcpPromptStream,
   triggerAgyLogin,
 } from "./acp-runtime.js";
+import {
+  createCanvas,
+  listCanvases,
+  readCanvas,
+  saveCanvas,
+} from "./canvas-store.js";
 import { inspectGitWorkspace } from "./git-inspector.js";
 import {
   createMemory,
@@ -148,6 +156,39 @@ app.get("/api/notes/:slug", async (c) => {
     return c.json({ error: "Note not found" }, 404);
   }
   return c.json(note);
+});
+
+app.get("/api/canvases", async (c) => {
+  const list = await listCanvases();
+  return c.json(list);
+});
+
+app.post("/api/canvases", async (c) => {
+  const body = await c.req.json();
+  const parsed = CreateCanvasInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  const created = await createCanvas(parsed.data.title);
+  return c.json(created, 201);
+});
+
+app.get("/api/canvases/:id", async (c) => {
+  const doc = await readCanvas(c.req.param("id"));
+  if (!doc) {
+    return c.json({ error: "Canvas not found" }, 404);
+  }
+  return c.json(doc);
+});
+
+app.put("/api/canvases/:id", async (c) => {
+  const body = await c.req.json();
+  const parsed = SaveCanvasInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  const saved = await saveCanvas(c.req.param("id"), parsed.data);
+  return c.json(saved);
 });
 
 app.get("/api/git/status", async (c) => {

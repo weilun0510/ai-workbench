@@ -2,6 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  drawSemanticDiagramToCanvas,
+  listCanvases,
+  summarizeCanvasForAgent,
+} from "./canvas-store.js";
+import {
   deleteMemory,
   recallMemories,
   upsertMemory,
@@ -12,10 +17,12 @@ import {
   writeWorkspaceNote,
 } from "./notes-reader.js";
 
-function parseServerArg(): "memory" | "notes" {
+function parseServerArg(): "memory" | "notes" | "canvas" {
   const idx = process.argv.indexOf("--server");
   const val = idx >= 0 ? process.argv[idx + 1] : "memory";
-  return val === "notes" ? "notes" : "memory";
+  if (val === "notes") return "notes";
+  if (val === "canvas") return "canvas";
+  return "memory";
 }
 
 function createMemoryMcpServer(): McpServer {
@@ -185,10 +192,111 @@ function createNotesMcpServer(): McpServer {
   return server;
 }
 
+function createCanvasMcpServer(): McpServer {
+  const server = new McpServer({
+    name: "workbench_canvas",
+    version: "0.1.0",
+  });
+
+  server.tool(
+    "list_canvases",
+    "列出个人工作台 canvas/ 目录下的所有 Excalidraw 无限画布（返回 id、标题、元素数量）。",
+    {},
+    async () => {
+      const list = await listCanvases();
+      return {
+        content: [{ type: "text", text: JSON.stringify(list, null, 2) }],
+      };
+    },
+  );
+
+  server.tool(
+    "read_canvas",
+    "读取指定 Excalidraw 画布的高信噪比语义摘要（所有图形节点、文本内容与箭头连接关系），用于理解用户手画的草图或架构图。",
+    {
+      id: z
+        .string()
+        .min(1)
+        .describe("画布 ID（例如 workbench-architecture）"),
+    },
+    async ({ id }) => {
+      const summary = await summarizeCanvasForAgent(id);
+      if (!summary) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `未找到画布: ${id}` }],
+        };
+      }
+      return {
+        content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
+      };
+    },
+  );
+
+  server.tool(
+    "draw_diagram",
+    "在工作台 Excalidraw 画布上绘制或追加架构图/流程图。只需传入语义化的 nodes 与 edges，服务端会自动编译排版为标准可编辑 Excalidraw 图形与连线。",
+    {
+      id: z.string().min(1).describe("目标画布 ID（不存在则自动新建）"),
+      title: z.string().optional().describe("画布标题"),
+      append: z
+        .boolean()
+        .default(false)
+        .describe("true 表示在现有画布下方追加，false 表示重绘整个画布"),
+      nodes: z
+        .array(
+          z.object({
+            id: z.string().min(1).describe("节点唯一短 ID，供 edges 引用"),
+            label: z.string().min(1).describe("节点展示文字，支持 \\n 换行"),
+            x: z.number().optional().describe("可选横坐标"),
+            y: z.number().optional().describe("可选纵坐标"),
+            width: z.number().optional().describe("可选宽度，默认 220"),
+            height: z.number().optional().describe("可选高度，默认 76"),
+            backgroundColor: z.string().optional().describe("可选填充色 Hex"),
+            strokeColor: z.string().optional().describe("可选边框色 Hex"),
+          }),
+        )
+        .min(1),
+      edges: z
+        .array(
+          z.object({
+            from: z.string().min(1).describe("起点节点 ID"),
+            to: z.string().min(1).describe("终点节点 ID"),
+            label: z.string().optional().describe("可选连线说明文字"),
+          }),
+        )
+        .default([]),
+    },
+    async ({ id, title, append, nodes, edges }) => {
+      const saved = await drawSemanticDiagramToCanvas({
+        id,
+        title,
+        append,
+        nodes,
+        edges,
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: `已在画布「${saved.title}」(id: ${saved.id}) 完成绘制，共写入 ${saved.elements.length} 个 Excalidraw 元素。用户可在工作台右侧「画布」标签实时查看和拖拽编辑。`,
+          },
+        ],
+      };
+    },
+  );
+
+  return server;
+}
+
 async function main() {
   const mode = parseServerArg();
   const server =
-    mode === "notes" ? createNotesMcpServer() : createMemoryMcpServer();
+    mode === "notes"
+      ? createNotesMcpServer()
+      : mode === "canvas"
+        ? createCanvasMcpServer()
+        : createMemoryMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

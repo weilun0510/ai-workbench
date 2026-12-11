@@ -1,14 +1,18 @@
 import type {
   AcpAgentStatus,
   BuiltInMcpServerInfo,
+  CanvasDocument,
+  CanvasSummary,
   ChatRunEvent,
   ChatRunRequest,
+  CreateCanvasInput,
   CreateMemoryInput,
   GitWorkspaceStatus,
   HealthResponse,
   MemoryItem,
   NoteDetail,
   NoteSummary,
+  SaveCanvasInput,
   StartTerminalInput,
   TerminalEvent,
   TerminalScriptsDiscovery,
@@ -82,6 +86,18 @@ export const workbenchApi = {
     fetchJson<MemoryItem>(`/memories/${id}/pin`, { method: "PATCH" }),
   getNotes: () => fetchJson<NoteSummary[]>("/notes"),
   getNote: (slug: string) => fetchJson<NoteDetail>(`/notes/${slug}`),
+  getCanvases: () => fetchJson<CanvasSummary[]>("/canvases"),
+  getCanvas: (id: string) => fetchJson<CanvasDocument>(`/canvases/${id}`),
+  createCanvas: (input: CreateCanvasInput) =>
+    fetchJson<CanvasDocument>("/canvases", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  saveCanvas: (id: string, input: SaveCanvasInput) =>
+    fetchJson<CanvasDocument>(`/canvases/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
   getGitStatus: () => fetchJson<GitWorkspaceStatus>("/git/status"),
   getTerminalScripts: () =>
     fetchJson<TerminalScriptsDiscovery>("/terminal/scripts"),

@@ -4,6 +4,9 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: {
+    "process.env.IS_PREACT": JSON.stringify("false"),
+  },
   clearScreen: false,
   server: {
     host: "127.0.0.1",

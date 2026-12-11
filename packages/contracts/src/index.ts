@@ -106,6 +106,39 @@ export const NoteDetailSchema = NoteSummarySchema.extend({
 export type NoteDetail = z.infer<typeof NoteDetailSchema>;
 
 /**
+ * 4.5 无限画布契约 (Excalidraw 双向读写与 workbench_canvas MCP)
+ */
+export const CanvasSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  elementCount: z.number(),
+  relativePath: z.string(),
+  updatedAt: z.string(),
+});
+export type CanvasSummary = z.infer<typeof CanvasSummarySchema>;
+
+export const CanvasDocumentSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  elements: z.array(z.record(z.unknown())),
+  appState: z.record(z.unknown()).optional(),
+  updatedAt: z.string(),
+});
+export type CanvasDocument = z.infer<typeof CanvasDocumentSchema>;
+
+export const SaveCanvasInputSchema = z.object({
+  title: z.string().min(1).optional(),
+  elements: z.array(z.record(z.unknown())),
+  appState: z.record(z.unknown()).optional(),
+});
+export type SaveCanvasInput = z.infer<typeof SaveCanvasInputSchema>;
+
+export const CreateCanvasInputSchema = z.object({
+  title: z.string().min(1, "画布名称不能为空"),
+});
+export type CreateCanvasInput = z.infer<typeof CreateCanvasInputSchema>;
+
+/**
  * 5. 内置 Git 验收面板状态契约
  */
 export const GitFileChangeSchema = z.object({
