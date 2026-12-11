@@ -23,9 +23,15 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.66.9
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
+      '@tauri-apps/api':
+        specifier: ^2.3.0
+        version: 2.13.0
       '@workbench/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      lucide-react:
+        specifier: ^0.475.0
+        version: 0.475.0(react@19.3.1)
       react:
         specifier: ^19.0.0
         version: 19.3.1
@@ -36,6 +42,9 @@ importers:
         specifier: ^4.0.9
         version: 4.3.5
     devDependencies:
+      '@tauri-apps/cli':
+        specifier: ^2.3.1
+        version: 2.13.0
       '@types/react':
         specifier: ^19.0.10
         version: 19.3.3
@@ -51,6 +60,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: ^2.13.2
+        version: 2.13.2(zod@3.25.76)
       '@hono/node-server':
         specifier: ^1.13.8
         version: 1.19.19(hono@4.13.24)
@@ -78,6 +90,15 @@ importers:
         version: 3.25.76
 
 packages:
+
+  '@agentclientprotocol/sdk@2.13.2':
+    resolution: {integrity: sha512-In+QiV+B2u5O4vC1TVTxRojsy+aFI8wdFJOUC7x9n2MdUzpRv6G2mR1O8kxAYhoIChVyTrrfTbi/cCcumWgqSQ==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@babel/code-frame@7.29.17':
     resolution: {integrity: sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==}
@@ -645,6 +666,12 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@rollup/rollup-linux-riscv64-musl@4.70.1':
+    resolution: {integrity: sha512-IseUUqFBoJNGXoQLeBDUE+Nlyomrx7Zp6m8mMsI4LFllgiEzFdCPTXKtb+YHDpwd65zpvXCHF230pshILmQs2Q==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [musl]
+
   '@rollup/rollup-linux-s390x-gnu@4.70.1':
     resolution: {integrity: sha512-i+CXZ+D/Bo423L9QXjztSbDzVtfih7U1a51sg7Tr/UNB6Wws2Nu0YUvinMNcKU3XrktO3/hOr8oOiNsoML+F3A==}
     cpu: [s390x]
@@ -797,6 +824,85 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  '@tauri-apps/api@2.13.0':
+    resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
+
+  '@tauri-apps/cli-darwin-arm64@2.13.0':
+    resolution: {integrity: sha512-xqWG7E1j6HEcU0ZMXIxNP5MqtR3LKfvb+6iH5bvG6e3QgpaEP1Syz/j1fnX7M55Raqi6Rs4FJGTHlsG8C65Mtg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@tauri-apps/cli-darwin-x64@2.13.0':
+    resolution: {integrity: sha512-L4WEEqEc7WH3KFCnbpSUnlPud5Qs/CQ+i1USaOvhwTy3PO3JpeW1sTKB7WKUG9QeGke7tE1KL8liVd8/3lpqgg==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@tauri-apps/cli-linux-arm-gnueabihf@2.13.0':
+    resolution: {integrity: sha512-SRjozN64oQgs1I8ErMsNqTKmlSSyAQ9yVM7X+0FUkZQ0isqx42qOzJ02HkKhoEG/+ucZ15HjsL+LEe0ooFjxVg==}
+    engines: {node: '>= 10'}
+    cpu: [arm]
+    os: [linux]
+
+  '@tauri-apps/cli-linux-arm64-gnu@2.13.0':
+    resolution: {integrity: sha512-ZZWiHcyrtLCCoUdfOBVWazKwDtc/c09BXrxziXcL2lUSnUBOWpzd9ROo0EzNDGDJEFB8S4cQHx+wRG6GL2MyFA==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tauri-apps/cli-linux-arm64-musl@2.13.0':
+    resolution: {integrity: sha512-0W9GgBF155WPbcVnYJHxDxVXDM/gYSywGKfGZIQrMMLv03AqeMcc+mxz4/NZBT5FO36jHPxhy8VNiy0yk+qfzQ==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@tauri-apps/cli-linux-riscv64-gnu@2.13.0':
+    resolution: {integrity: sha512-1kKCOh768IIoqgE4o7g5zhi5SnbzqW8p82RmPcg8zFYLb17+LNwvMzpJexUWqIM2U2QkbT8rH0wfcjiaR6rTDA==}
+    engines: {node: '>= 10'}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tauri-apps/cli-linux-x64-gnu@2.13.0':
+    resolution: {integrity: sha512-Riq+64bPGAFoLjgnqcslFIb0Rijnm5oCjLCX6xZETWClNPMADmHflCyNwLO7XO3s97Uv6ZX2yTnpwULAyII08A==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tauri-apps/cli-linux-x64-musl@2.13.0':
+    resolution: {integrity: sha512-xbkW27qp9+YrU1pLebEJy300jH9NtUWEAMpMsCYS3KiZ00jv9ui3p26YWINhTgo+Yj53CDTK9B7ROViCKAluqQ==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@tauri-apps/cli-win32-arm64-msvc@2.13.0':
+    resolution: {integrity: sha512-gjjU8TYHXPenmQvmdvJYwGX1KNHBG/3dXviJvBuX2S1hV4uOFMulTVWnPKPn3N/HgfCn0p5+7HzPKKobdNAfSg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@tauri-apps/cli-win32-ia32-msvc@2.13.0':
+    resolution: {integrity: sha512-9Ln67dSuuIaVJAhdvOnJOtD9gQxeHCvhQ6OcbkxaM0EZu1Ed1ZqxImpyVBov6c7AJfzpollO93i7ZXJGsnYMtQ==}
+    engines: {node: '>= 10'}
+    cpu: [ia32]
+    os: [win32]
+
+  '@tauri-apps/cli-win32-x64-msvc@2.13.0':
+    resolution: {integrity: sha512-IPcIRMjzAXgYTH+rQxFQFwrHu4/3txIA2ONNmQpWUCHXQgukazrPYJrKaMJSjDh83ysbusjsQ16Z89qhtxFNJA==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [win32]
+
+  '@tauri-apps/cli@2.13.0':
+    resolution: {integrity: sha512-NhPUU24BnPfofhfPlPCJFPHVG9sVq7B4V9zGCRXFEhXFeNnLtjwnHSDoiR3IXoJUumsKd/q6sNLsMr/rr88GBQ==}
+    engines: {node: '>= 10'}
+    hasBin: true
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -1002,6 +1108,11 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
+  lucide-react@0.475.0:
+    resolution: {integrity: sha512-NJzvVu1HwFVeZ+Gwq2q00KygM1aBhy/ZrhY9FsAgJtpB+E4R7uxRk9M2iKvHa6/vNxZydIB59htha4c2vvwvVg==}
+    peerDependencies:
+      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+
   magic-string@1.4.5:
     resolution: {integrity: sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w==}
 
@@ -1134,6 +1245,10 @@ packages:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.13.2(zod@3.25.76)':
+    dependencies:
+      zod: 3.25.76
 
   '@babel/code-frame@7.29.17':
     dependencies:
@@ -1511,6 +1626,9 @@ snapshots:
   '@rollup/rollup-linux-riscv64-gnu@4.70.1':
     optional: true
 
+  '@rollup/rollup-linux-riscv64-musl@4.70.1':
+    optional: true
+
   '@rollup/rollup-linux-s390x-gnu@4.70.1':
     optional: true
 
@@ -1614,6 +1732,55 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
+
+  '@tauri-apps/api@2.13.0': {}
+
+  '@tauri-apps/cli-darwin-arm64@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-darwin-x64@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-arm-gnueabihf@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-arm64-gnu@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-arm64-musl@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-riscv64-gnu@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-x64-gnu@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-linux-x64-musl@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-win32-arm64-msvc@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-win32-ia32-msvc@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli-win32-x64-msvc@2.13.0':
+    optional: true
+
+  '@tauri-apps/cli@2.13.0':
+    optionalDependencies:
+      '@tauri-apps/cli-darwin-arm64': 2.13.0
+      '@tauri-apps/cli-darwin-x64': 2.13.0
+      '@tauri-apps/cli-linux-arm-gnueabihf': 2.13.0
+      '@tauri-apps/cli-linux-arm64-gnu': 2.13.0
+      '@tauri-apps/cli-linux-arm64-musl': 2.13.0
+      '@tauri-apps/cli-linux-riscv64-gnu': 2.13.0
+      '@tauri-apps/cli-linux-x64-gnu': 2.13.0
+      '@tauri-apps/cli-linux-x64-musl': 2.13.0
+      '@tauri-apps/cli-win32-arm64-msvc': 2.13.0
+      '@tauri-apps/cli-win32-ia32-msvc': 2.13.0
+      '@tauri-apps/cli-win32-x64-msvc': 2.13.0
 
   '@types/babel__core@7.20.5':
     dependencies:
@@ -1825,6 +1992,10 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
+  lucide-react@0.475.0(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+
   magic-string@1.4.5:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -1874,6 +2045,7 @@ snapshots:
       '@rollup/rollup-linux-ppc64-gnu': 4.70.1
       '@rollup/rollup-linux-ppc64-musl': 4.70.1
       '@rollup/rollup-linux-riscv64-gnu': 4.70.1
+      '@rollup/rollup-linux-riscv64-musl': 4.70.1
       '@rollup/rollup-linux-s390x-gnu': 4.70.1
       '@rollup/rollup-linux-x64-gnu': 4.70.1
       '@rollup/rollup-linux-x64-musl': 4.70.1

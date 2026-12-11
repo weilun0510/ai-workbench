@@ -1,11 +1,17 @@
 import type {
   AcpAgentStatus,
+  ChatRunEvent,
+  ChatRunRequest,
   CreateMemoryInput,
   GitWorkspaceStatus,
   HealthResponse,
   MemoryItem,
   NoteDetail,
   NoteSummary,
+  StartTerminalInput,
+  TerminalEvent,
+  TerminalScriptsDiscovery,
+  TerminalSession,
 } from "@workbench/contracts";
 
 const API_BASE = "http://127.0.0.1:4310/api";
@@ -25,6 +31,45 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 export const workbenchApi = {
   getHealth: () => fetchJson<HealthResponse>("/health"),
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
+  triggerAgyLogin: () =>
+    fetchJson<{ started: boolean; command: string }>("/acp/login", {
+      method: "POST",
+    }),
+  resetChatSession: (conversationId: string) =>
+    fetchJson<{ ok: boolean }>(`/chat/sessions/${conversationId}`, {
+      method: "DELETE",
+    }),
+  async streamChatRun(
+    input: ChatRunRequest,
+    onEvent: (event: ChatRunEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE}/chat/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      const text = await res.text();
+      throw new Error(`ACP 请求失败 (${res.status}): ${text}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        onEvent(JSON.parse(line) as ChatRunEvent);
+      }
+    }
+  },
   getMemories: () => fetchJson<MemoryItem[]>("/memories"),
   createMemory: (input: CreateMemoryInput) =>
     fetchJson<MemoryItem>("/memories", {
@@ -36,4 +81,42 @@ export const workbenchApi = {
   getNotes: () => fetchJson<NoteSummary[]>("/notes"),
   getNote: (slug: string) => fetchJson<NoteDetail>(`/notes/${slug}`),
   getGitStatus: () => fetchJson<GitWorkspaceStatus>("/git/status"),
+  getTerminalScripts: () =>
+    fetchJson<TerminalScriptsDiscovery>("/terminal/scripts"),
+  startTerminalSession: (input: StartTerminalInput) =>
+    fetchJson<TerminalSession>("/terminal/sessions", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  stopTerminalSession: (id: string) =>
+    fetchJson<{ ok: boolean }>(`/terminal/sessions/${id}`, {
+      method: "DELETE",
+    }),
+  async streamTerminalSession(
+    id: string,
+    onEvent: (event: TerminalEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE}/terminal/sessions/${id}/stream`, {
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`无法连接终端日志流 (${res.status})`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        onEvent(JSON.parse(line) as TerminalEvent);
+      }
+    }
+  },
 };

@@ -1,52 +1,140 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MemoryCategory } from "@workbench/contracts";
-import { useState } from "react";
+import type { MemoryCategory, TerminalSession } from "@workbench/contracts";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  FolderGit2,
+  GitBranch,
+  Globe,
+  LogIn,
+  MessageSquarePlus,
+  Moon,
+  Pin,
+  Play,
+  RotateCw,
+  Send,
+  Settings,
+  Square,
+  Sun,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { workbenchApi } from "./api";
+import { isTauriRuntime, nativeBrowserClient } from "./lib/browser-client";
 
-type ActiveTab = "acp" | "memory" | "notes" | "git";
+type MainMode = "chat" | "customize";
+type RightTab = "browser" | "terminal" | "notes" | "git";
+
+interface ToolTraceItem {
+  toolCallId: string;
+  title: string;
+  status: string;
+}
+
+interface ChatMessageItem {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  thought?: string;
+  tools?: ToolTraceItem[];
+  streaming?: boolean;
+  needsLogin?: boolean;
+  timestamp: string;
+}
+
+function nowTimeLabel() {
+  return new Date().toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("acp");
-  const [selectedNoteSlug, setSelectedNoteSlug] = useState<string | null>(null);
+  const [dark, setDark] = useState(false);
+  const [mainMode, setMainMode] = useState<MainMode>("chat");
+  const [rightTab, setRightTab] = useState<RightTab>("notes");
+  const [rightWidthPct, setRightWidthPct] = useState(50);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
+  // ACP 对话状态
+  const [conversationId, setConversationId] = useState(() => `conv_${Date.now()}`);
+  const [chatInput, setChatInput] = useState("");
+  const [permissionMode, setPermissionMode] = useState<"auto" | "full">("auto");
+  const [isStreamingChat, setIsStreamingChat] = useState(false);
+  const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content:
+        "工作台已接入标准 ACP (Agent Client Protocol) 协议，默认驱动本机 Antigravity CLI (`agy acp`)。\n\n• 每次新对话的首轮请求会自动前置注入你的 Pinned 常驻记忆；\n• 右侧支持原生 Tauri 子 WebView 浏览器、HTTP NDJSON 终端、Markdown 知识库与 Git 验收。",
+      timestamp: "就绪",
+    },
+  ]);
+
+  // 记忆新增表单
   const [memTitle, setMemTitle] = useState("");
   const [memContent, setMemContent] = useState("");
   const [memCategory, setMemCategory] = useState<MemoryCategory>("preference");
   const [memPinned, setMemPinned] = useState(true);
 
+  // 知识库选中状态
+  const [selectedNoteSlug, setSelectedNoteSlug] = useState<string | null>(null);
+
+  // 内置浏览器状态（对应波波 Ch 94）
+  const [browserInputUrl, setBrowserInputUrl] = useState("https://usehook.cn");
+  const [browserLoadedUrl, setBrowserLoadedUrl] = useState<string | null>(null);
+  const [browserError, setBrowserError] = useState<string | null>(null);
+  const browserSlotRef = useRef<HTMLDivElement | null>(null);
+
+  // 内置终端状态（对应波波 Ch 96）
+  const [terminalSession, setTerminalSession] =
+    useState<TerminalSession | null>(null);
+  const [terminalLogs, setTerminalLogs] = useState("");
+  const terminalAbortRef = useRef<AbortController | null>(null);
+
   const queryClient = useQueryClient();
+  const isTauri = isTauriRuntime();
 
   const healthQuery = useQuery({
     queryKey: ["health"],
     queryFn: workbenchApi.getHealth,
+    refetchInterval: 10_000,
   });
-
+  const agentsQuery = useQuery({
+    queryKey: ["agents"],
+    queryFn: workbenchApi.getAgents,
+    refetchInterval: 10_000,
+  });
   const memoriesQuery = useQuery({
     queryKey: ["memories"],
     queryFn: workbenchApi.getMemories,
   });
-
-  const agentsQuery = useQuery({
-    queryKey: ["agents"],
-    queryFn: workbenchApi.getAgents,
-  });
-
   const notesQuery = useQuery({
     queryKey: ["notes"],
     queryFn: workbenchApi.getNotes,
   });
-
-  const currentSlug = selectedNoteSlug ?? notesQuery.data?.[0]?.slug ?? null;
-
-  const noteDetailQuery = useQuery({
-    queryKey: ["note", currentSlug],
-    queryFn: () => workbenchApi.getNote(currentSlug ?? ""),
-    enabled: Boolean(currentSlug) && activeTab === "notes",
-  });
-
   const gitQuery = useQuery({
     queryKey: ["git-status"],
     queryFn: workbenchApi.getGitStatus,
+    refetchInterval: 5_000,
+  });
+  const scriptsQuery = useQuery({
+    queryKey: ["terminal-scripts"],
+    queryFn: workbenchApi.getTerminalScripts,
+  });
+
+  const currentSlug = selectedNoteSlug ?? notesQuery.data?.[0]?.slug ?? null;
+  const noteDetailQuery = useQuery({
+    queryKey: ["note", currentSlug],
+    queryFn: () => workbenchApi.getNote(currentSlug ?? ""),
+    enabled: Boolean(currentSlug) && rightTab === "notes",
   });
 
   const createMemoryMutation = useMutation({
@@ -67,168 +155,721 @@ export function App() {
     },
   });
 
+  const agyLoginMutation = useMutation({
+    mutationFn: workbenchApi.triggerAgyLogin,
+  });
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const syncNativeBrowser = useCallback(async () => {
+    if (!isTauri) return;
+    const shouldShow =
+      rightTab === "browser" && Boolean(browserLoadedUrl) && !isDraggingSplit;
+    const el = browserSlotRef.current;
+    if (!shouldShow || !el) {
+      await nativeBrowserClient.hideAll();
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    await nativeBrowserClient.syncBounds(
+      "primary",
+      {
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+      },
+      true,
+    );
+  }, [browserLoadedUrl, isDraggingSplit, isTauri, rightTab]);
+
+  useEffect(() => {
+    void syncNativeBrowser();
+    const el = browserSlotRef.current;
+    if (!el || !isTauri) return;
+    const observer = new ResizeObserver(() => {
+      void syncNativeBrowser();
+    });
+    observer.observe(el);
+    window.addEventListener("resize", syncNativeBrowser);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncNativeBrowser);
+    };
+  }, [isTauri, syncNativeBrowser]);
+
+  const handleNavigateBrowser = async (targetUrl?: string) => {
+    const raw = (targetUrl ?? browserInputUrl).trim();
+    if (!raw) return;
+    setBrowserError(null);
+    if (!isTauri) {
+      setBrowserLoadedUrl(raw);
+      return;
+    }
+    const el = browserSlotRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    try {
+      const normalized = await nativeBrowserClient.openOrNavigate(
+        "primary",
+        raw,
+        {
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+      );
+      setBrowserInputUrl(normalized);
+      setBrowserLoadedUrl(normalized);
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRunScript = async (scriptName: string) => {
+    const discovery = scriptsQuery.data;
+    if (!discovery) return;
+    terminalAbortRef.current?.abort();
+    setTerminalLogs(`$ pnpm run ${scriptName}\n`);
+    try {
+      const session = await workbenchApi.startTerminalSession({
+        script: scriptName,
+        contentHash: discovery.contentHash,
+      });
+      setTerminalSession(session);
+      const controller = new AbortController();
+      terminalAbortRef.current = controller;
+      void workbenchApi
+        .streamTerminalSession(
+          session.id,
+          (ev) => {
+            if (ev.type === "session") {
+              setTerminalSession(ev.session);
+            } else if (ev.type === "output") {
+              setTerminalLogs((prev) => `${prev}${ev.text}`.slice(-256 * 1024));
+            } else if (ev.type === "error") {
+              setTerminalLogs((prev) => `${prev}\n[error] ${ev.message}\n`);
+            }
+          },
+          controller.signal,
+        )
+        .catch(() => {});
+    } catch (err) {
+      setTerminalLogs(
+        (prev) =>
+          `${prev}\n启动失败: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+    }
+  };
+
+  const handleStopTerminal = async () => {
+    if (!terminalSession) return;
+    terminalAbortRef.current?.abort();
+    await workbenchApi.stopTerminalSession(terminalSession.id);
+  };
+
+  const handleStartSplitDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDraggingSplit(true);
+    const onMove = (ev: MouseEvent) => {
+      const sidebarWidth = 224;
+      const available = Math.max(window.innerWidth - sidebarWidth, 400);
+      const rightPx = window.innerWidth - ev.clientX;
+      const pct = Math.min(72, Math.max(28, (rightPx / available) * 100));
+      setRightWidthPct(pct);
+    };
+    const onUp = () => {
+      setIsDraggingSplit(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const handleNewChat = async () => {
+    chatAbortRef.current?.abort();
+    setIsStreamingChat(false);
+    await workbenchApi.resetChatSession(conversationId).catch(() => {});
+    const nextId = `conv_${Date.now()}`;
+    setConversationId(nextId);
+    setMainMode("chat");
+    setMessages([
+      {
+        id: `welcome_${nextId}`,
+        role: "assistant",
+        content: "已开启全新的干净 ACP 上下文会话，首条指令将自动前置挂载你的 Pinned 常驻记忆。",
+        timestamp: nowTimeLabel(),
+      },
+    ]);
+  };
+
+  const handleStopChat = () => {
+    chatAbortRef.current?.abort();
+    setIsStreamingChat(false);
+  };
+
+  const handleSendChat = async () => {
+    const prompt = chatInput.trim();
+    if (!prompt || isStreamingChat) return;
+
+    const userMsgId = `u_${Date.now()}`;
+    const assistantMsgId = `a_${Date.now() + 1}`;
+    const time = nowTimeLabel();
+
+    setChatInput("");
+    setIsStreamingChat(true);
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: "user", content: prompt, timestamp: time },
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        thought: "",
+        tools: [],
+        streaming: true,
+        timestamp: time,
+      },
+    ]);
+
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
+    try {
+      await workbenchApi.streamChatRun(
+        {
+          conversationId,
+          agentId: "antigravity-acp",
+          prompt,
+          permissionMode,
+        },
+        (ev) => {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantMsgId) return m;
+              if (ev.type === "text") {
+                return { ...m, content: m.content + ev.text };
+              }
+              if (ev.type === "thought") {
+                return { ...m, thought: (m.thought ?? "") + ev.text };
+              }
+              if (ev.type === "tool") {
+                const existing = m.tools ?? [];
+                const idx = existing.findIndex(
+                  (t) => t.toolCallId === ev.toolCallId,
+                );
+                const nextTools =
+                  idx >= 0
+                    ? existing.map((t, i) =>
+                        i === idx
+                          ? { ...t, title: ev.title, status: ev.status }
+                          : t,
+                      )
+                    : [
+                        ...existing,
+                        {
+                          toolCallId: ev.toolCallId,
+                          title: ev.title,
+                          status: ev.status,
+                        },
+                      ];
+                return { ...m, tools: nextTools };
+              }
+              if (ev.type === "error") {
+                return {
+                  ...m,
+                  content: m.content
+                    ? `${m.content}\n\n[错误] ${ev.message}`
+                    : ev.message,
+                  needsLogin: ev.needsLogin,
+                  streaming: false,
+                };
+              }
+              if (ev.type === "done") {
+                return { ...m, streaming: false };
+              }
+              return m;
+            }),
+          );
+        },
+        controller.signal,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const message = err instanceof Error ? err.message : String(err);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: message, streaming: false }
+              : m,
+          ),
+        );
+      }
+    } finally {
+      setIsStreamingChat(false);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantMsgId ? { ...m, streaming: false } : m,
+        ),
+      );
+      queryClient.invalidateQueries({ queryKey: ["git-status"] });
+    }
+  };
+
+  const agyAgent = agentsQuery.data?.find((a) => a.id === "antigravity-acp");
+
+  const theme = dark
+    ? {
+        shell: "bg-zinc-950 text-zinc-100",
+        sidebar: "bg-zinc-900/70 border-zinc-800",
+        panel: "bg-zinc-950 border-zinc-800",
+        surface: "bg-zinc-900/60 border-zinc-800",
+        muted: "text-zinc-400",
+        subtle: "text-zinc-500",
+        activeItem: "bg-zinc-800 text-zinc-100",
+        hoverItem: "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200",
+        input: "bg-zinc-900 border-zinc-800 text-zinc-100",
+      }
+    : {
+        shell: "bg-white text-zinc-900",
+        sidebar: "bg-zinc-50 border-zinc-200/80",
+        panel: "bg-white border-zinc-200/80",
+        surface: "bg-zinc-50/80 border-zinc-200/80",
+        muted: "text-zinc-500",
+        subtle: "text-zinc-400",
+        activeItem: "bg-zinc-200/70 text-zinc-900 font-medium",
+        hoverItem: "text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900",
+        input: "bg-white border-zinc-200 text-zinc-900",
+      };
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100">
-      <aside className="flex w-64 flex-col justify-between border-r border-zinc-800/80 bg-zinc-900/50 p-4">
-        <div className="space-y-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-              <h1 className="text-sm font-semibold tracking-wide text-zinc-100">
-                AI Workbench
-              </h1>
-            </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              Nook 底座 × ACP / MCP 个人工作台
-            </p>
+    <div className={`flex h-screen w-screen overflow-hidden ${theme.shell}`}>
+      {/* 第 1 栏：左侧导航与项目会话树 */}
+      <aside
+        className={`flex w-56 shrink-0 flex-col justify-between border-r ${theme.sidebar}`}
+      >
+        <div>
+          <div
+            data-tauri-drag-region
+            className="flex h-11 items-center justify-end px-3"
+          >
+            <span className={`text-[11px] font-medium ${theme.subtle}`}>
+              {isTauri ? "Tauri v2" : "Web Preview"}
+            </span>
           </div>
 
-          <nav className="space-y-1">
-            {(
-              [
-                { id: "acp", label: "ACP Agent 调度中心" },
-                { id: "memory", label: "跨会话记忆系统 (Memory)" },
-                { id: "notes", label: "本地知识库 (Notes)" },
-                { id: "git", label: "Git 变更验收" },
-              ] as const
-            ).map((tab) => (
+          <div className="space-y-1 px-2.5">
+            <button
+              type="button"
+              onClick={() => void handleNewChat()}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                mainMode === "chat" ? theme.activeItem : theme.hoverItem
+              }`}
+            >
+              <MessageSquarePlus className="h-4 w-4" />
+              <span>新聊天</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainMode("customize")}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                mainMode === "customize" ? theme.activeItem : theme.hoverItem
+              }`}
+            >
+              <Cpu className="h-4 w-4" />
+              <span>自定义 · 记忆与 ACP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("notes")}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                rightTab === "notes" ? theme.activeItem : theme.hoverItem
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+              <span>笔记知识库</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("browser")}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                rightTab === "browser" ? theme.activeItem : theme.hoverItem
+              }`}
+            >
+              <Globe className="h-4 w-4" />
+              <span>内置浏览器</span>
+            </button>
+          </div>
+
+          <div className="mt-5 px-3">
+            <div className={`mb-2 text-[11px] font-medium ${theme.subtle}`}>
+              项目工作区
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium">
+                <FolderGit2 className="h-3.5 w-3.5 text-emerald-500" />
+                <span>{healthQuery.data?.workspaceName ?? "ai-workbench"}</span>
+              </div>
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-                  activeTab === tab.id
-                    ? "bg-emerald-500/15 font-medium text-emerald-300 ring-1 ring-emerald-500/30"
-                    : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+                onClick={() => setMainMode("chat")}
+                className={`flex w-full items-center justify-between rounded-lg py-1.5 pr-2 pl-7 text-xs transition ${
+                  mainMode === "chat" ? theme.activeItem : theme.hoverItem
                 }`}
               >
-                <span>{tab.label}</span>
+                <span className="truncate">Antigravity ACP</span>
+                <span
+                  className={`text-[10px] ${
+                    agyAgent?.installed ? "text-emerald-500" : theme.subtle
+                  }`}
+                >
+                  {agyAgent?.installed ? "就绪" : "待装"}
+                </span>
               </button>
-            ))}
-          </nav>
+              <button
+                type="button"
+                onClick={() => setRightTab("git")}
+                className={`flex w-full items-center justify-between rounded-lg py-1.5 pr-2 pl-7 text-xs transition ${
+                  rightTab === "git" ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <span className="truncate">Git 变更验收</span>
+                <span className="font-mono text-[10px] text-amber-500">
+                  {gitQuery.data?.changes.length ?? 0}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900/90 p-3 text-xs text-zinc-400">
-          {healthQuery.data ? (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-300">当前工作区</span>
-                <span className="font-mono text-emerald-400">
-                  {healthQuery.data.workspaceName}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>常驻 Pinned 记忆</span>
-                <span className="text-zinc-200">
-                  {healthQuery.data.pinnedMemoryCount} 条
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>已就绪 ACP CLI</span>
-                <span className="text-zinc-200">
-                  {healthQuery.data.installedAcpCount} 个
-                </span>
-              </div>
+        <div className="space-y-2 p-3">
+          <div className={`rounded-lg border p-2.5 text-[11px] ${theme.surface}`}>
+            <div className="flex items-center justify-between">
+              <span className={theme.muted}>Antigravity CLI</span>
+              <span
+                className={
+                  agyAgent?.installed ? "text-emerald-500" : "text-amber-500"
+                }
+              >
+                {agyAgent?.installed ? "● 已就绪" : "未安装"}
+              </span>
             </div>
-          ) : (
-            <span>正在连接本地 Hono Server (:4310)...</span>
-          )}
+            <div className="mt-1 flex items-center justify-between">
+              <span className={theme.muted}>Pinned 记忆</span>
+              <span className="font-mono font-medium">
+                {healthQuery.data?.pinnedMemoryCount ?? 0} 条
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between px-1">
+            <button
+              type="button"
+              onClick={() => setMainMode("customize")}
+              className={`rounded-md p-1.5 ${theme.hoverItem}`}
+              title="自定义与设置"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDark((d) => !d)}
+              className={`rounded-md p-1.5 ${theme.hoverItem}`}
+              title="切换浅色 / 深色主题"
+            >
+              {dark ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-6">
-        {activeTab === "acp" && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            <header>
-              <h2 className="text-lg font-semibold">ACP Agent 本机调度中心</h2>
-              <p className="text-sm text-zinc-400">
-                通过标准 ACP stdio 协议驱动本机官方 CLI，不劫持任何登录凭证，不怕封号，数据与记忆留在工作台内。
-              </p>
-            </header>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {agentsQuery.data?.map((agent) => (
-                <div
-                  key={agent.id}
-                  className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-semibold text-zinc-100">
-                        {agent.name}
-                      </h3>
-                      <p className="text-xs text-zinc-400">{agent.provider}</p>
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        agent.installed
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-zinc-800 text-zinc-400"
+      {/* 第 2 栏：中间核心工作区 */}
+      <section
+        className={`flex min-w-[340px] flex-1 flex-col border-r ${theme.panel}`}
+      >
+        <header
+          data-tauri-drag-region
+          className={`flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs ${theme.panel}`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <span>{healthQuery.data?.workspaceName ?? "ai-workbench"}</span>
+            <span className={theme.subtle}>/</span>
+            <span>
+              {mainMode === "chat"
+                ? "Antigravity ACP 实时对话"
+                : "记忆与 ACP 调度中心"}
+            </span>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${theme.surface}`}
+          >
+            <Pin className="h-3 w-3 text-emerald-500" />
+            前置记忆 {healthQuery.data?.pinnedMemoryCount ?? 0}
+          </span>
+        </header>
+
+        {mainMode === "chat" ? (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              {messages.map((msg) => {
+                const hasTrace =
+                  Boolean(msg.thought?.trim()) || (msg.tools?.length ?? 0) > 0;
+                const isExpanded = Boolean(expandedTraceIds[msg.id]);
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col ${
+                      msg.role === "user" ? "items-end" : "items-start"
+                    }`}
+                  >
+                    {msg.role === "assistant" && hasTrace && (
+                      <div className="mb-1.5 w-full max-w-[92%]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTraceIds((prev) => ({
+                              ...prev,
+                              [msg.id]: !prev[msg.id],
+                            }))
+                          }
+                          className={`inline-flex items-center gap-1 text-xs ${theme.muted} hover:text-emerald-500`}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            执行过程 · {msg.tools?.length ?? 0} 个工具调用
+                            {msg.streaming ? " · 运行中..." : ""}
+                          </span>
+                        </button>
+                        {isExpanded && (
+                          <div
+                            className={`mt-1.5 space-y-2 rounded-xl border p-3 text-xs ${theme.surface}`}
+                          >
+                            {msg.tools?.map((t) => (
+                              <div
+                                key={t.toolCallId}
+                                className="flex items-center justify-between gap-2 font-mono text-[11px]"
+                              >
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <Wrench className="h-3 w-3 shrink-0 text-emerald-500" />
+                                  <span className="truncate">{t.title}</span>
+                                </span>
+                                <span className={theme.subtle}>{t.status}</span>
+                              </div>
+                            ))}
+                            {msg.thought?.trim() && (
+                              <pre
+                                className={`max-h-48 overflow-y-auto whitespace-pre-wrap font-sans text-[11px] leading-relaxed ${theme.muted}`}
+                              >
+                                {msg.thought}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div
+                      className={`max-w-[92%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                        msg.role === "user"
+                          ? dark
+                            ? "bg-zinc-800 text-zinc-100"
+                            : "bg-zinc-100 text-zinc-900"
+                          : `border ${theme.surface}`
                       }`}
                     >
-                      {agent.installed ? "本机已就绪" : "待安装适配器"}
+                      {msg.content ||
+                        (msg.streaming ? "模型思考中..." : "")}
+                      {msg.needsLogin && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => agyLoginMutation.mutate()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                          >
+                            <LogIn className="h-3.5 w-3.5" />
+                            <span>一键打开浏览器登录 Antigravity CLI</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <span className={`mt-1 px-1 text-[10px] ${theme.subtle}`}>
+                      {msg.timestamp}
                     </span>
                   </div>
-                  <div className="mt-4 space-y-1.5 rounded-lg bg-zinc-950 p-3 font-mono text-xs text-zinc-300">
-                    <div>启动协议: {agent.acpCommand}</div>
-                    <div>登录命令: {agent.loginCommand}</div>
-                    <div className="text-zinc-500">
-                      {agent.resolvedPath ?? `安装指引: ${agent.installHint}`}
-                    </div>
+                );
+              })}
+              <div ref={chatBottomRef} />
+            </div>
+
+            <div className="p-4 pt-2">
+              <div
+                className={`rounded-2xl border p-3 shadow-sm ${theme.surface}`}
+              >
+                <textarea
+                  rows={2}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      void handleSendChat();
+                    }
+                  }}
+                  placeholder="给 Antigravity CLI 下达指令（Enter 发送，Shift+Enter 换行）..."
+                  className="w-full resize-none bg-transparent text-sm outline-none"
+                />
+                <div className="mt-2 flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span
+                      className={`rounded-md border px-2 py-0.5 font-medium ${theme.panel}`}
+                    >
+                      Antigravity CLI (ACP)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPermissionMode((m) =>
+                          m === "auto" ? "full" : "auto",
+                        )
+                      }
+                      className={`rounded-md border px-2 py-0.5 uppercase ${theme.panel}`}
+                      title="波波 Nook 会话权限模式：Auto / Full"
+                    >
+                      {permissionMode}
+                    </button>
                   </div>
+                  {isStreamingChat ? (
+                    <button
+                      type="button"
+                      onClick={handleStopChat}
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-white hover:bg-red-500"
+                      title="停止生成"
+                    >
+                      <Square className="h-3 w-3" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleSendChat()}
+                      disabled={!chatInput.trim()}
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-white transition hover:opacity-90 disabled:opacity-30 dark:bg-zinc-100 dark:text-zinc-900"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-              ))}
+              </div>
             </div>
           </div>
-        )}
+        ) : (
+          <div className="flex-1 space-y-6 overflow-y-auto p-5">
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">本机 ACP Agent 适配器</h2>
+                {agyAgent?.installed && (
+                  <button
+                    type="button"
+                    onClick={() => agyLoginMutation.mutate()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+                  >
+                    <LogIn className="h-3 w-3" />
+                    <span>执行 agy acp --login</span>
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3">
+                {agentsQuery.data?.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className={`rounded-xl border p-3.5 ${theme.surface}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-medium">{agent.name}</div>
+                        <div className={`text-xs ${theme.muted}`}>
+                          {agent.provider}
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          agent.installed
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "bg-zinc-200/80 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+                        }`}
+                      >
+                        {agent.installed ? "已就绪" : "待安装"}
+                      </span>
+                    </div>
+                    <div
+                      className={`mt-2.5 rounded-lg border p-2 font-mono text-[11px] ${theme.panel}`}
+                    >
+                      <div>
+                        {agent.acpCommand} · {agent.loginCommand}
+                      </div>
+                      <div className={`mt-0.5 ${theme.subtle}`}>
+                        {agent.resolvedPath ?? agent.installHint}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
 
-        {activeTab === "memory" && (
-          <div className="mx-auto max-w-4xl space-y-6">
-            <header>
-              <h2 className="text-lg font-semibold">跨项目 / 跨会话记忆系统</h2>
-              <p className="text-sm text-zinc-400">
-                设为 Pinned 的记忆在每次新开 Agent 会话时自动前置注入，换任何 Agent 都能保持统一编码习惯。
-              </p>
-            </header>
-
-            <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-              <h3 className="text-sm font-medium text-zinc-200">
-                + 新增记忆条目
-              </h3>
-              <div className="mt-3 space-y-3">
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold">跨项目永久记忆 (Memory)</h2>
+              <div
+                className={`space-y-2.5 rounded-xl border p-3.5 ${theme.surface}`}
+              >
                 <input
                   value={memTitle}
                   onChange={(e) => setMemTitle(e.target.value)}
-                  placeholder="记忆标题（如：Git 提交偏好 / Monorepo 契约规范）"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
+                  placeholder="记忆标题（如：Git 独立提交规则）"
+                  className={`w-full rounded-lg border px-3 py-1.5 text-xs outline-none ${theme.input}`}
                 />
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={memContent}
                   onChange={(e) => setMemContent(e.target.value)}
-                  placeholder="输入希望 Agent 跨窗口记住的规则、上下文或个人想法..."
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-emerald-500/60"
+                  placeholder="输入跨会话、跨 Agent 生效的记忆约束..."
+                  className={`w-full rounded-lg border px-3 py-1.5 text-xs outline-none ${theme.input}`}
                 />
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3 text-xs text-zinc-300">
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2.5">
                     <select
                       value={memCategory}
                       onChange={(e) =>
                         setMemCategory(e.target.value as MemoryCategory)
                       }
-                      className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1"
+                      className={`rounded border px-2 py-1 text-xs ${theme.input}`}
                     >
                       <option value="preference">编码偏好</option>
                       <option value="architecture">架构红线</option>
                       <option value="project">项目经验</option>
-                      <option value="growth">成长想法</option>
+                      <option value="growth">成长复盘</option>
                     </select>
-                    <label className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-1">
                       <input
                         type="checkbox"
                         checked={memPinned}
                         onChange={(e) => setMemPinned(e.target.checked)}
                       />
-                      常驻前置 (Pinned)
+                      Pinned 常驻
                     </label>
                   </div>
                   <button
@@ -246,133 +887,265 @@ export function App() {
                         pinned: memPinned,
                       })
                     }
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                    className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
                   >
                     保存记忆
                   </button>
                 </div>
               </div>
-            </section>
 
-            <div className="space-y-3">
-              {memoriesQuery.data?.map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      {item.pinned && (
-                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                          PINNED
+              <div className="space-y-2">
+                {memoriesQuery.data?.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`rounded-xl border p-3 ${theme.surface}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {item.pinned && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            PINNED
+                          </span>
+                        )}
+                        <span className="text-xs font-medium">
+                          {item.title}
                         </span>
-                      )}
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-400">
-                        {item.category}
-                      </span>
-                      <h4 className="text-sm font-medium text-zinc-100">
-                        {item.title}
-                      </h4>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => togglePinMutation.mutate(item.id)}
+                        className={`shrink-0 text-[11px] ${theme.muted} hover:text-emerald-500`}
+                      >
+                        {item.pinned ? "取消常驻" : "设为常驻"}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => togglePinMutation.mutate(item.id)}
-                      className="text-xs text-zinc-400 hover:text-emerald-300"
+                    <p
+                      className={`mt-1.5 whitespace-pre-wrap text-xs leading-relaxed ${theme.muted}`}
                     >
-                      {item.pinned ? "取消常驻" : "设为常驻"}
-                    </button>
+                      {item.content}
+                    </p>
                   </div>
-                  <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">
-                    {item.content}
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+      </section>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onMouseDown={handleStartSplitDrag}
+        className="w-1 cursor-col-resize bg-transparent transition hover:bg-emerald-500/40"
+      />
+
+      {/* 第 3 栏：右侧多标签工作区 */}
+      <section
+        style={{ width: `${rightWidthPct}%` }}
+        className={`flex shrink-0 flex-col ${theme.panel}`}
+      >
+        <header
+          data-tauri-drag-region
+          className={`flex h-11 shrink-0 items-center gap-1 border-b px-2 text-xs ${theme.sidebar}`}
+        >
+          {(
+            [
+              { id: "notes", label: "知识库.md", icon: BookOpen },
+              { id: "browser", label: "内置浏览器", icon: Globe },
+              { id: "terminal", label: "终端 dev", icon: Terminal },
+              { id: "git", label: "Git", icon: GitBranch },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = rightTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setRightTab(tab.id)}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition ${
+                  active ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </header>
+
+        {rightTab === "browser" && (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleNavigateBrowser();
+              }}
+              className={`flex items-center gap-2 border-b px-3 py-2 ${theme.panel}`}
+            >
+              <button
+                type="button"
+                onClick={() => void handleNavigateBrowser()}
+                className={`rounded p-1 ${theme.hoverItem}`}
+                title="重新加载"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+              </button>
+              <input
+                value={browserInputUrl}
+                onChange={(e) => setBrowserInputUrl(e.target.value)}
+                placeholder="输入网址（如 https://usehook.cn 或 http://localhost:3000）按回车访问..."
+                className={`flex-1 rounded-md border px-2.5 py-1 text-xs outline-none ${theme.input}`}
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+              >
+                打开
+              </button>
+            </form>
+
+            {browserError && (
+              <div className="bg-red-500/10 px-3 py-2 text-xs text-red-500">
+                {browserError}
+              </div>
+            )}
+
+            <div
+              ref={browserSlotRef}
+              className="relative flex flex-1 items-center justify-center p-6 text-center"
+            >
+              {!browserLoadedUrl ? (
+                <div className="max-w-sm space-y-2">
+                  <Globe className={`mx-auto h-8 w-8 ${theme.subtle}`} />
+                  <p className="text-sm font-medium">
+                    波波 Nook 同款 Tauri 原生内置浏览器
+                  </p>
+                  <p className={`text-xs leading-relaxed ${theme.muted}`}>
+                    在上方地址栏输入网址按回车，将在此区域懒加载原生子 WebView。
                   </p>
                 </div>
-              ))}
+              ) : !isTauri ? (
+                <div className="max-w-sm space-y-2">
+                  <p className="text-xs text-amber-500">
+                    请在 Tauri 原生桌面端内查看子 WebView：{browserLoadedUrl}
+                  </p>
+                </div>
+              ) : (
+                <span className={`text-xs ${theme.subtle}`}>
+                  原生 WebView 渲染中...
+                </span>
+              )}
             </div>
           </div>
         )}
 
-        {activeTab === "notes" && (
-          <div className="grid h-full grid-cols-12 gap-4">
-            <div className="col-span-4 space-y-2 overflow-y-auto border-r border-zinc-800 pr-3">
-              <h2 className="mb-3 text-sm font-semibold text-zinc-300">
-                本地 Markdown 知识库 ({notesQuery.data?.length ?? 0})
-              </h2>
+        {rightTab === "terminal" && (
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 ${theme.panel}`}
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {scriptsQuery.data?.scripts.map((s) => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    onClick={() => void handleRunScript(s.name)}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] transition ${theme.surface} hover:border-emerald-500/60`}
+                  >
+                    <Play className="h-3 w-3 text-emerald-500" />
+                    <span>{s.name}</span>
+                  </button>
+                ))}
+              </div>
+              {terminalSession?.status === "running" && (
+                <button
+                  type="button"
+                  onClick={() => void handleStopTerminal()}
+                  className="inline-flex items-center gap-1 rounded-md bg-red-500/15 px-2.5 py-1 text-xs font-medium text-red-500 hover:bg-red-500/25"
+                >
+                  <Square className="h-3 w-3" />
+                  停止
+                </button>
+              )}
+            </div>
+            <div className="flex-1 overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+              {terminalLogs ? (
+                <pre className="whitespace-pre-wrap">{terminalLogs}</pre>
+              ) : (
+                <div className="text-zinc-500">
+                  点击上方任意 package.json 受控脚本（例如 typecheck / build），服务端将通过安全
+                  stdio 管道 + HTTP NDJSON 实时流式推送日志。
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {rightTab === "notes" && (
+          <div className="flex flex-1 overflow-hidden">
+            <div
+              className={`w-48 shrink-0 space-y-1.5 overflow-y-auto border-r p-2.5 ${theme.sidebar}`}
+            >
               {notesQuery.data?.map((note) => (
                 <button
                   key={note.slug}
                   type="button"
                   onClick={() => setSelectedNoteSlug(note.slug)}
-                  className={`w-full rounded-lg border p-3 text-left transition ${
+                  className={`w-full rounded-lg p-2 text-left text-xs transition ${
                     currentSlug === note.slug
-                      ? "border-emerald-500/40 bg-emerald-500/10"
-                      : "border-zinc-800/70 bg-zinc-900/40 hover:border-zinc-700"
+                      ? theme.activeItem
+                      : theme.hoverItem
                   }`}
                 >
-                  <div className="text-xs font-medium text-zinc-100">
-                    {note.title}
-                  </div>
-                  <div className="mt-1 font-mono text-[11px] text-zinc-500">
+                  <div className="line-clamp-2 font-medium">{note.title}</div>
+                  <div
+                    className={`mt-0.5 truncate font-mono text-[10px] ${theme.subtle}`}
+                  >
                     {note.relativePath}
                   </div>
                 </button>
               ))}
             </div>
-            <div className="col-span-8 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/30 p-5">
+            <div className="flex-1 overflow-y-auto p-5">
               {noteDetailQuery.data ? (
-                <div>
-                  <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2">
-                    <span className="font-mono text-xs text-emerald-400">
-                      {noteDetailQuery.data.relativePath}
-                    </span>
-                  </div>
-                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-zinc-200">
-                    {noteDetailQuery.data.markdown}
-                  </pre>
-                </div>
+                <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed">
+                  {noteDetailQuery.data.markdown}
+                </pre>
               ) : (
-                <p className="text-sm text-zinc-500">选择左侧文档查看内容...</p>
+                <p className={`text-xs ${theme.subtle}`}>选择左侧笔记阅读...</p>
               )}
             </div>
           </div>
         )}
 
-        {activeTab === "git" && (
-          <div className="mx-auto max-w-4xl space-y-4">
-            <header className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Git 工作区变更快览</h2>
-                <p className="text-sm text-zinc-400">
-                  无需打开重型 IDE，直接在工作台内验收 AI 改动的每一个文件。
-                </p>
-              </div>
-              <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1 font-mono text-xs text-emerald-400">
+        {rightTab === "git" && (
+          <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium">工作区实时变更</span>
+              <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-emerald-600 dark:text-emerald-400">
                 branch: {gitQuery.data?.branch ?? "..."}
               </span>
-            </header>
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+            </div>
+            <div className={`rounded-xl border p-3 ${theme.surface}`}>
               {gitQuery.data?.changes.length ? (
-                <ul className="divide-y divide-zinc-800/80 font-mono text-xs">
-                  {gitQuery.data.changes.map((change) => (
-                    <li
-                      key={change.path}
-                      className="flex items-center gap-3 py-2"
-                    >
-                      <span className="w-8 rounded bg-amber-500/15 px-1.5 py-0.5 text-center text-amber-300">
-                        {change.status}
+                <ul className="divide-y divide-zinc-200/60 font-mono text-xs dark:divide-zinc-800">
+                  {gitQuery.data.changes.map((c) => (
+                    <li key={c.path} className="flex items-center gap-2.5 py-1.5">
+                      <span className="w-7 rounded bg-amber-500/15 px-1 py-0.5 text-center text-[11px] text-amber-600 dark:text-amber-400">
+                        {c.status}
                       </span>
-                      <span className="text-zinc-200">{change.path}</span>
+                      <span className="truncate">{c.path}</span>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-zinc-400">
-                  当前工作区干净（或尚未执行首次 git commit）。
-                </p>
+                <p className={`text-xs ${theme.muted}`}>工作区干净。</p>
               )}
             </div>
           </div>
         )}
-      </main>
+      </section>
     </div>
   );
 }

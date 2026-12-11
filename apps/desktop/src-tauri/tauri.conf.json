@@ -1,22 +1,37 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Weilun FDE Workbench",
+  "productName": "Weilun Workbench",
   "version": "0.1.0",
   "identifier": "cn.weilun.workbench",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://127.0.0.1:5173",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Weilun FDE Workbench",
-        "width": 1280,
-        "height": 820,
-        "resizable": true
+        "label": "main",
+        "title": "Weilun Workbench",
+        "width": 1380,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
     ]
   }
 }

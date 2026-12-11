@@ -7,6 +7,7 @@
     "dev": "pnpm --parallel --filter @workbench/server --filter @workbench/desktop dev",
     "dev:server": "pnpm --filter @workbench/server dev",
     "dev:desktop": "pnpm --filter @workbench/desktop dev",
+    "tauri:dev": "pnpm --filter @workbench/desktop tauri dev",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm --filter @workbench/contracts build && pnpm --filter @workbench/server build && pnpm --filter @workbench/desktop build",
     "check": "biome check ."

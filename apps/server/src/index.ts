@@ -1,8 +1,18 @@
 import { serve } from "@hono/node-server";
-import { CreateMemoryInputSchema } from "@workbench/contracts";
+import {
+  ChatRunRequestSchema,
+  CreateMemoryInputSchema,
+  StartTerminalInputSchema,
+} from "@workbench/contracts";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { stream } from "hono/streaming";
 import { detectLocalAcpAgents } from "./acp-detector.js";
+import {
+  disposeConversation,
+  runAcpPromptStream,
+  triggerAgyLogin,
+} from "./acp-runtime.js";
 import { inspectGitWorkspace } from "./git-inspector.js";
 import {
   createMemory,
@@ -10,6 +20,12 @@ import {
   toggleMemoryPin,
 } from "./memory-store.js";
 import { listWorkspaceNotes, readNoteBySlug } from "./notes-reader.js";
+import {
+  discoverWorkspaceScripts,
+  startTerminalSession,
+  stopTerminalSession,
+  subscribeTerminalSession,
+} from "./terminal.js";
 import { WORKSPACE_ID, WORKSPACE_NAME } from "./workspace.js";
 
 const app = new Hono();
@@ -21,6 +37,7 @@ app.use(
       "http://localhost:5173",
       "http://127.0.0.1:5173",
       "tauri://localhost",
+      "http://tauri.localhost",
     ],
   }),
 );
@@ -43,6 +60,47 @@ app.get("/api/health", async (c) => {
 
 app.get("/api/agents", (c) => {
   return c.json(detectLocalAcpAgents());
+});
+
+app.post("/api/acp/login", (c) => {
+  try {
+    const result = triggerAgyLogin();
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.post("/api/chat/run", async (c) => {
+  const body = await c.req.json();
+  const parsed = ChatRunRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+
+  c.header("Content-Type", "application/x-ndjson; charset=utf-8");
+  c.header("Cache-Control", "no-cache");
+
+  return stream(c, async (writer) => {
+    const abortController = new AbortController();
+    writer.onAbort(() => {
+      abortController.abort();
+    });
+
+    await runAcpPromptStream(
+      parsed.data,
+      (event) => {
+        void writer.write(`${JSON.stringify(event)}\n`);
+      },
+      abortController.signal,
+    );
+  });
+});
+
+app.delete("/api/chat/sessions/:conversationId", (c) => {
+  disposeConversation(c.req.param("conversationId"));
+  return c.json({ ok: true });
 });
 
 app.get("/api/memories", async (c) => {
@@ -84,6 +142,70 @@ app.get("/api/notes/:slug", async (c) => {
 app.get("/api/git/status", async (c) => {
   const status = await inspectGitWorkspace();
   return c.json(status);
+});
+
+app.get("/api/terminal/scripts", async (c) => {
+  const discovery = await discoverWorkspaceScripts();
+  return c.json(discovery);
+});
+
+app.post("/api/terminal/sessions", async (c) => {
+  const body = await c.req.json();
+  const parsed = StartTerminalInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  try {
+    const session = await startTerminalSession(
+      parsed.data.script,
+      parsed.data.contentHash,
+    );
+    return c.json(session, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.get("/api/terminal/sessions/:id/stream", (c) => {
+  const id = c.req.param("id");
+  c.header("Content-Type", "application/x-ndjson; charset=utf-8");
+  c.header("Cache-Control", "no-cache");
+
+  return stream(c, async (writer) => {
+    await new Promise<void>((resolve) => {
+      const unsubscribe = subscribeTerminalSession(id, (event) => {
+        void writer.write(`${JSON.stringify(event)}\n`);
+        if (
+          event.type === "session" &&
+          (event.session.status === "exited" ||
+            event.session.status === "failed" ||
+            event.session.status === "cancelled")
+        ) {
+          unsubscribe?.();
+          resolve();
+        }
+      });
+
+      if (!unsubscribe) {
+        void writer.write(
+          `${JSON.stringify({ type: "error", message: "Terminal session not found" })}\n`,
+        );
+        resolve();
+        return;
+      }
+
+      writer.onAbort(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+  });
+});
+
+app.delete("/api/terminal/sessions/:id", (c) => {
+  const ok = stopTerminalSession(c.req.param("id"));
+  return c.json({ ok });
 });
 
 const port = Number(process.env.PORT ?? 4310);

@@ -35,7 +35,7 @@ const AGENT_SPECS: Array<
     binary: "agy",
     acpCommand: "agy acp",
     loginCommand: "agy acp --login",
-    installHint: "在 Antigravity IDE 中执行 Install 'agy' command in PATH",
+    installHint: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     isDefault: true,
   },
   {

@@ -47,7 +47,37 @@ export const AcpAgentStatusSchema = z.object({
 export type AcpAgentStatus = z.infer<typeof AcpAgentStatusSchema>;
 
 /**
- * 3. 本地 Markdown 知识库契约 (`notes/` & `memory/` & `docs/`)
+ * 3. ACP 对话运行与流式事件契约 (Nook RunEvent × ACP SessionUpdate)
+ */
+export const ChatRunRequestSchema = z.object({
+  conversationId: z.string().min(1),
+  agentId: z.string().default("antigravity-acp"),
+  prompt: z.string().min(1, "指令不能为空"),
+  permissionMode: z.enum(["auto", "full"]).default("auto"),
+});
+export type ChatRunRequest = z.infer<typeof ChatRunRequestSchema>;
+
+export type ChatRunEvent =
+  | {
+      type: "session";
+      conversationId: string;
+      acpSessionId: string;
+      agentName: string;
+      pinnedCount: number;
+    }
+  | { type: "thought"; text: string }
+  | { type: "text"; text: string }
+  | { type: "tool"; toolCallId: string; title: string; status: string }
+  | { type: "done"; stopReason: string }
+  | {
+      type: "error";
+      message: string;
+      needsLogin?: boolean;
+      loginCommand?: string;
+    };
+
+/**
+ * 4. 本地 Markdown 知识库契约 (`notes/` & `memory/` & `docs/`)
  */
 export const NoteSummarySchema = z.object({
   slug: z.string(),
@@ -64,7 +94,7 @@ export const NoteDetailSchema = NoteSummarySchema.extend({
 export type NoteDetail = z.infer<typeof NoteDetailSchema>;
 
 /**
- * 4. 内置 Git 验收面板状态契约
+ * 5. 内置 Git 验收面板状态契约
  */
 export const GitFileChangeSchema = z.object({
   status: z.string(),
@@ -80,7 +110,52 @@ export const GitWorkspaceStatusSchema = z.object({
 export type GitWorkspaceStatus = z.infer<typeof GitWorkspaceStatusSchema>;
 
 /**
- * 5. Server 健康与受控工作区状态契约
+ * 6. 内置终端工作区契约 (对齐波波《AI 编程实践》第 96 篇 workbench-24-terminal-workspace)
+ */
+export const TerminalScriptSchema = z.object({
+  name: z.string(),
+  command: z.string(),
+});
+export type TerminalScript = z.infer<typeof TerminalScriptSchema>;
+
+export const TerminalScriptsDiscoverySchema = z.object({
+  contentHash: z.string(),
+  scripts: z.array(TerminalScriptSchema),
+});
+export type TerminalScriptsDiscovery = z.infer<
+  typeof TerminalScriptsDiscoverySchema
+>;
+
+export const StartTerminalInputSchema = z.object({
+  script: z.string().min(1),
+  contentHash: z.string().min(1),
+});
+export type StartTerminalInput = z.infer<typeof StartTerminalInputSchema>;
+
+export const TerminalSessionStatusSchema = z.enum([
+  "starting",
+  "running",
+  "exited",
+  "failed",
+  "cancelled",
+]);
+
+export const TerminalSessionSchema = z.object({
+  id: z.string(),
+  script: z.string(),
+  status: TerminalSessionStatusSchema,
+  exitCode: z.number().nullable(),
+  startedAt: z.string(),
+});
+export type TerminalSession = z.infer<typeof TerminalSessionSchema>;
+
+export type TerminalEvent =
+  | { type: "session"; session: TerminalSession }
+  | { type: "output"; stream: "stdout" | "stderr"; text: string }
+  | { type: "error"; message: string };
+
+/**
+ * 7. Server 健康与受控工作区状态契约
  */
 export const HealthResponseSchema = z.object({
   ok: z.literal(true),
