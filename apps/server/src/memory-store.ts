@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { CreateMemoryInput, MemoryItem } from "@workbench/contracts";
+import type {
+  CreateMemoryInput,
+  MemoryCategory,
+  MemoryItem,
+} from "@workbench/contracts";
 import { resolveSafeWorkspacePath } from "./workspace.js";
 
 const MEMORY_JSON_REL_PATH = path.join("memory", "memories.json");
@@ -67,6 +71,24 @@ export async function listMemories(): Promise<MemoryItem[]> {
   });
 }
 
+export async function recallMemories(options?: {
+  query?: string;
+  category?: MemoryCategory;
+  pinnedOnly?: boolean;
+}): Promise<MemoryItem[]> {
+  const items = await listMemories();
+  const q = options?.query?.trim().toLowerCase();
+  return items.filter((item) => {
+    if (options?.pinnedOnly && !item.pinned) return false;
+    if (options?.category && item.category !== options.category) return false;
+    if (q) {
+      const hay = `${item.title}\n${item.content}\n${item.category}`.toLowerCase();
+      return hay.includes(q);
+    }
+    return true;
+  });
+}
+
 export async function createMemory(
   input: CreateMemoryInput,
 ): Promise<MemoryItem> {
@@ -84,6 +106,40 @@ export async function createMemory(
   return next;
 }
 
+export async function upsertMemory(input: {
+  id?: string;
+  title: string;
+  content: string;
+  category?: MemoryCategory;
+  pinned?: boolean;
+}): Promise<{ item: MemoryItem; action: "created" | "updated" }> {
+  const items = await ensureStoreLoaded();
+  if (input.id) {
+    const existing = items.find((m) => m.id === input.id);
+    if (existing) {
+      existing.title = input.title;
+      existing.content = input.content;
+      if (input.category !== undefined) existing.category = input.category;
+      if (input.pinned !== undefined) existing.pinned = input.pinned;
+      existing.updatedAt = new Date().toISOString();
+      await persistStore(items);
+      return { item: existing, action: "updated" };
+    }
+  }
+
+  const next: MemoryItem = {
+    id: input.id ?? `mem_${randomUUID().slice(0, 8)}`,
+    title: input.title,
+    content: input.content,
+    category: input.category ?? "preference",
+    pinned: input.pinned ?? false,
+    updatedAt: new Date().toISOString(),
+  };
+  items.unshift(next);
+  await persistStore(items);
+  return { item: next, action: "created" };
+}
+
 export async function toggleMemoryPin(id: string): Promise<MemoryItem | null> {
   const items = await ensureStoreLoaded();
   const target = items.find((item) => item.id === id);
@@ -92,4 +148,12 @@ export async function toggleMemoryPin(id: string): Promise<MemoryItem | null> {
   target.updatedAt = new Date().toISOString();
   await persistStore(items);
   return target;
+}
+
+export async function deleteMemory(id: string): Promise<boolean> {
+  const items = await ensureStoreLoaded();
+  const next = items.filter((item) => item.id !== id);
+  if (next.length === items.length) return false;
+  await persistStore(next);
+  return true;
 }

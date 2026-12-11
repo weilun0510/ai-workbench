@@ -13,6 +13,7 @@ import {
   Moon,
   Pin,
   Play,
+  Plug,
   RotateCw,
   Send,
   Settings,
@@ -111,6 +112,10 @@ export function App() {
     queryKey: ["agents"],
     queryFn: workbenchApi.getAgents,
     refetchInterval: 10_000,
+  });
+  const mcpServersQuery = useQuery({
+    queryKey: ["mcp-servers"],
+    queryFn: workbenchApi.getMcpServers,
   });
   const memoriesQuery = useQuery({
     queryKey: ["memories"],
@@ -417,6 +422,10 @@ export function App() {
         ),
       );
       queryClient.invalidateQueries({ queryKey: ["git-status"] });
+      queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      queryClient.invalidateQueries({ queryKey: ["note"] });
+      queryClient.invalidateQueries({ queryKey: ["health"] });
     }
   };
 
@@ -825,6 +834,47 @@ export function App() {
                       <div className={`mt-0.5 ${theme.subtle}`}>
                         {agent.resolvedPath ?? agent.installHint}
                       </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold">
+                内置 MCP Server（自动挂载至所有 ACP 会话）
+              </h2>
+              <div className="grid grid-cols-1 gap-3">
+                {mcpServersQuery.data?.map((mcp) => (
+                  <div
+                    key={mcp.name}
+                    className={`rounded-xl border p-3.5 ${theme.surface}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Plug className="h-4 w-4 text-emerald-500" />
+                        <div>
+                          <div className="font-mono text-sm font-medium">
+                            {mcp.name}
+                          </div>
+                          <div className={`text-xs ${theme.muted}`}>
+                            {mcp.description}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                        {mcp.transport} · 自动注入
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {mcp.tools.map((tool) => (
+                        <span
+                          key={tool}
+                          className={`rounded border px-2 py-0.5 font-mono text-[11px] ${theme.panel}`}
+                        >
+                          {tool}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))}

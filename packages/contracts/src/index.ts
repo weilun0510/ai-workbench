@@ -47,6 +47,18 @@ export const AcpAgentStatusSchema = z.object({
 export type AcpAgentStatus = z.infer<typeof AcpAgentStatusSchema>;
 
 /**
+ * 2.5 内置本地 MCP Server 契约 (供工作台自定义面板展示与自动注入 ACP)
+ */
+export const BuiltInMcpServerInfoSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  transport: z.literal("stdio"),
+  tools: z.array(z.string()),
+  enabled: z.boolean(),
+});
+export type BuiltInMcpServerInfo = z.infer<typeof BuiltInMcpServerInfoSchema>;
+
+/**
  * 3. ACP 对话运行与流式事件契约 (Nook RunEvent × ACP SessionUpdate)
  */
 export const ChatRunRequestSchema = z.object({

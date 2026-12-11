@@ -1,11 +1,57 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk";
-import type { ChatRunEvent, ChatRunRequest } from "@workbench/contracts";
+import type {
+  BuiltInMcpServerInfo,
+  ChatRunEvent,
+  ChatRunRequest,
+} from "@workbench/contracts";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import { listMemories } from "./memory-store.js";
 import { WORKSPACE_ROOT } from "./workspace.js";
+
+const serverSrcDir = path.dirname(fileURLToPath(import.meta.url));
+const serverRootDir = path.resolve(serverSrcDir, "..");
+const tsxCliPath = path.resolve(serverRootDir, "node_modules/tsx/dist/cli.mjs");
+const mcpEntryPath = path.resolve(serverSrcDir, "mcp-stdio.ts");
+
+export function listBuiltInMcpServers(): BuiltInMcpServerInfo[] {
+  return [
+    {
+      name: "workbench_memory",
+      description: "跨项目/跨会话/跨 Agent 记忆读写与检索服务",
+      transport: "stdio",
+      tools: ["remember", "recall", "forget"],
+      enabled: true,
+    },
+    {
+      name: "workbench_notes",
+      description: "受控工作区本地 Markdown 知识库读写服务",
+      transport: "stdio",
+      tools: ["list_notes", "read_note", "write_note"],
+      enabled: true,
+    },
+  ];
+}
+
+function getBuiltInAcpMcpServers(): acp.McpServer[] {
+  return [
+    {
+      name: "workbench_memory",
+      command: process.execPath,
+      args: [tsxCliPath, mcpEntryPath, "--server", "memory"],
+      env: [{ name: "WORKBENCH_ROOT", value: WORKSPACE_ROOT }],
+    },
+    {
+      name: "workbench_notes",
+      command: process.execPath,
+      args: [tsxCliPath, mcpEntryPath, "--server", "notes"],
+      env: [{ name: "WORKBENCH_ROOT", value: WORKSPACE_ROOT }],
+    },
+  ];
+}
 
 interface ManagedAcpConversation {
   agentId: string;
@@ -144,7 +190,11 @@ async function getOrCreateConversation(
       },
     });
 
-    const session = await connection.agent.buildSession(WORKSPACE_ROOT).start();
+    let sessionBuilder = connection.agent.buildSession(WORKSPACE_ROOT);
+    for (const mcpServer of getBuiltInAcpMcpServers()) {
+      sessionBuilder = sessionBuilder.withMcpServer(mcpServer);
+    }
+    const session = await sessionBuilder.start();
 
     const managed: ManagedAcpConversation = {
       agentId,

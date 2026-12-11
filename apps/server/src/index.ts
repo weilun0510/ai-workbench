@@ -10,12 +10,14 @@ import { stream } from "hono/streaming";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import {
   disposeConversation,
+  listBuiltInMcpServers,
   runAcpPromptStream,
   triggerAgyLogin,
 } from "./acp-runtime.js";
 import { inspectGitWorkspace } from "./git-inspector.js";
 import {
   createMemory,
+  deleteMemory,
   listMemories,
   toggleMemoryPin,
 } from "./memory-store.js";
@@ -60,6 +62,10 @@ app.get("/api/health", async (c) => {
 
 app.get("/api/agents", (c) => {
   return c.json(detectLocalAcpAgents());
+});
+
+app.get("/api/mcp/servers", (c) => {
+  return c.json(listBuiltInMcpServers());
 });
 
 app.post("/api/acp/login", (c) => {
@@ -124,6 +130,11 @@ app.patch("/api/memories/:id/pin", async (c) => {
     return c.json({ error: "Memory not found" }, 404);
   }
   return c.json(updated);
+});
+
+app.delete("/api/memories/:id", async (c) => {
+  const ok = await deleteMemory(c.req.param("id"));
+  return c.json({ ok });
 });
 
 app.get("/api/notes", async (c) => {

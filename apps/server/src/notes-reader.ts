@@ -46,12 +46,45 @@ export async function listWorkspaceNotes(): Promise<NoteSummary[]> {
 
 export async function readNoteBySlug(slug: string): Promise<NoteDetail | null> {
   const notes = await listWorkspaceNotes();
-  const found = notes.find((item) => item.slug === slug);
+  const found = notes.find(
+    (item) => item.slug === slug || item.relativePath === slug,
+  );
   if (!found) return null;
   const fullPath = resolveSafeWorkspacePath(found.relativePath);
   const markdown = await fs.readFile(fullPath, "utf-8");
   return {
     ...found,
     markdown,
+  };
+}
+
+export async function writeWorkspaceNote(input: {
+  filename: string;
+  markdown: string;
+}): Promise<NoteDetail> {
+  const cleanBase = path
+    .basename(input.filename.trim())
+    .replace(/\.md$/i, "")
+    .replace(/[^\w\u4e00-\u9fa5-]/g, "-");
+
+  if (!cleanBase) {
+    throw new Error("笔记文件名无效");
+  }
+
+  const relativePath = path.join("notes", `${cleanBase}.md`);
+  const fullPath = resolveSafeWorkspacePath(relativePath);
+  await fs.mkdir(path.dirname(fullPath), { recursive: true });
+  const tmpPath = `${fullPath}.tmp`;
+  await fs.writeFile(tmpPath, input.markdown, "utf-8");
+  await fs.rename(tmpPath, fullPath);
+
+  const stat = await fs.stat(fullPath);
+  return {
+    slug: `notes__${cleanBase}`,
+    title: extractMarkdownTitle(input.markdown, `${cleanBase}.md`),
+    folder: "notes",
+    relativePath,
+    updatedAt: stat.mtime.toISOString(),
+    markdown: input.markdown,
   };
 }

@@ -1,5 +1,6 @@
 import type {
   AcpAgentStatus,
+  BuiltInMcpServerInfo,
   ChatRunEvent,
   ChatRunRequest,
   CreateMemoryInput,
@@ -31,6 +32,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 export const workbenchApi = {
   getHealth: () => fetchJson<HealthResponse>("/health"),
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
+  getMcpServers: () => fetchJson<BuiltInMcpServerInfo[]>("/mcp/servers"),
   triggerAgyLogin: () =>
     fetchJson<{ started: boolean; command: string }>("/acp/login", {
       method: "POST",
