@@ -79,10 +79,17 @@ export type BuiltInMcpServerInfo = z.infer<typeof BuiltInMcpServerInfoSchema>;
 /**
  * 3. ACP 对话运行与流式事件契约 (Nook RunEvent × ACP SessionUpdate)
  */
+export const AcpModelOptionSchema = z.object({
+  value: z.string(),
+  name: z.string(),
+});
+export type AcpModelOption = z.infer<typeof AcpModelOptionSchema>;
+
 export const ChatRunRequestSchema = z.object({
   conversationId: z.string().min(1),
   projectId: z.string().optional(),
   agentId: z.string().default("antigravity-acp"),
+  modelId: z.string().optional(),
   prompt: z.string().min(1, "指令不能为空"),
   permissionMode: z.enum(["auto", "full"]).default("auto"),
 });
@@ -95,6 +102,8 @@ export type ChatRunEvent =
       acpSessionId: string;
       agentName: string;
       pinnedCount: number;
+      currentModel?: string;
+      availableModels?: AcpModelOption[];
     }
   | { type: "thought"; text: string }
   | { type: "text"; text: string }

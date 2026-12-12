@@ -4,6 +4,7 @@ import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import * as acp from "@agentclientprotocol/sdk";
 import type {
+  AcpModelOption,
   BuiltInMcpServerInfo,
   ChatRunEvent,
   ChatRunRequest,
@@ -77,9 +78,48 @@ interface ManagedAcpConversation {
   session: acp.ActiveSession;
   injectedPinnedMemories: boolean;
   permissionMode: "auto" | "full";
+  currentModel: string;
+  availableModels: AcpModelOption[];
 }
 
 const activeConversations = new Map<string, ManagedAcpConversation>();
+let cachedModels: AcpModelOption[] = [];
+
+function extractModelConfigFromSession(
+  newSessionResponse: acp.NewSessionResponse,
+): { currentModel: string; availableModels: AcpModelOption[] } {
+  const configOptions = newSessionResponse.configOptions ?? [];
+  const modelOpt = configOptions.find(
+    (opt) => opt.id === "model" || opt.category === "model",
+  );
+  if (!modelOpt || modelOpt.type !== "select") {
+    return { currentModel: "", availableModels: [] };
+  }
+
+  const availableModels: AcpModelOption[] = [];
+  for (const item of modelOpt.options) {
+    if ("value" in item && typeof item.value === "string") {
+      availableModels.push({ value: item.value, name: item.name });
+    } else if ("options" in item && Array.isArray(item.options)) {
+      for (const sub of item.options) {
+        availableModels.push({ value: sub.value, name: sub.name });
+      }
+    }
+  }
+
+  if (availableModels.length > 0) {
+    cachedModels = availableModels;
+  }
+
+  return {
+    currentModel: modelOpt.currentValue ?? "",
+    availableModels,
+  };
+}
+
+export function getCachedAcpModels(): AcpModelOption[] {
+  return cachedModels;
+}
 
 function buildChildEnv(): NodeJS.ProcessEnv {
   const home = process.env.HOME ?? "";
@@ -122,12 +162,37 @@ function getAgentCommand(agentId: string): {
   };
 }
 
+async function ensureModelSelected(
+  managed: ManagedAcpConversation,
+  requestedModelId?: string,
+  forceApply = false,
+): Promise<void> {
+  if (managed.availableModels.length === 0) return;
+
+  const targetModel =
+    requestedModelId &&
+    managed.availableModels.some((m) => m.value === requestedModelId)
+      ? requestedModelId
+      : managed.currentModel || managed.availableModels[0]?.value || "";
+
+  if (!targetModel) return;
+  if (!forceApply && targetModel === managed.currentModel) return;
+
+  await managed.connection.agent.request("session/set_config_option", {
+    sessionId: managed.session.sessionId,
+    configId: "model",
+    value: targetModel,
+  });
+  managed.currentModel = targetModel;
+}
+
 async function getOrCreateConversation(
   conversationId: string,
   agentId: string,
   projectId: string,
   projectPath: string,
   permissionMode: "auto" | "full",
+  requestedModelId?: string,
 ): Promise<ManagedAcpConversation> {
   const existing = activeConversations.get(conversationId);
   if (
@@ -137,6 +202,7 @@ async function getOrCreateConversation(
     !existing.child.killed
   ) {
     existing.permissionMode = permissionMode;
+    await ensureModelSelected(existing, requestedModelId);
     return existing;
   }
 
@@ -218,6 +284,9 @@ async function getOrCreateConversation(
       sessionBuilder = sessionBuilder.withMcpServer(mcpServer);
     }
     const session = await sessionBuilder.start();
+    const { currentModel, availableModels } = extractModelConfigFromSession(
+      session.newSessionResponse,
+    );
 
     const managed: ManagedAcpConversation = {
       agentId,
@@ -229,7 +298,13 @@ async function getOrCreateConversation(
       session,
       injectedPinnedMemories: false,
       permissionMode,
+      currentModel,
+      availableModels,
     };
+
+    // 每次新建 ACP 会话时强制显式下发一次 model 配置，彻底规避 agy acp 偶发 "plan model not specified"
+    await ensureModelSelected(managed, requestedModelId, true);
+
     activeConversations.set(conversationId, managed);
     return managed;
   } catch (err) {
@@ -286,6 +361,7 @@ export async function runAcpPromptStream(
       project.id,
       project.path,
       req.permissionMode,
+      req.modelId,
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -304,6 +380,8 @@ export async function runAcpPromptStream(
     acpSessionId: managed.session.sessionId,
     agentName: managed.agentName,
     pinnedCount: pinnedMemories.length,
+    currentModel: managed.currentModel,
+    availableModels: managed.availableModels,
   });
 
   // 首次对话自动前置注入 Pinned 永久记忆（跨会话、跨 Agent 生效）

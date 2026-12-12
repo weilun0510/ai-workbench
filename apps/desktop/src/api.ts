@@ -1,5 +1,6 @@
 import type {
   AcpAgentStatus,
+  AcpModelOption,
   AddProjectInput,
   BuiltInMcpServerInfo,
   CanvasDocument,
@@ -38,6 +39,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
 export const workbenchApi = {
   getHealth: () => fetchJson<HealthResponse>("/health"),
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
+  getAcpModels: () => fetchJson<AcpModelOption[]>("/acp/models"),
   getMcpServers: () => fetchJson<BuiltInMcpServerInfo[]>("/mcp/servers"),
   getProjects: () => fetchJson<ProjectWorkspace[]>("/projects"),
   pickNativeFolder: () =>

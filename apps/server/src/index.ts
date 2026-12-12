@@ -13,6 +13,7 @@ import { stream } from "hono/streaming";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import {
   disposeConversation,
+  getCachedAcpModels,
   listBuiltInMcpServers,
   runAcpPromptStream,
   triggerAgyLogin,
@@ -78,6 +79,10 @@ app.get("/api/health", async (c) => {
 
 app.get("/api/agents", (c) => {
   return c.json(detectLocalAcpAgents());
+});
+
+app.get("/api/acp/models", (c) => {
+  return c.json(getCachedAcpModels());
 });
 
 app.get("/api/mcp/servers", (c) => {

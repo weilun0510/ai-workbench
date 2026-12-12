@@ -1,5 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MemoryCategory, TerminalSession } from "@workbench/contracts";
+import type {
+  AcpModelOption,
+  MemoryCategory,
+  TerminalSession,
+} from "@workbench/contracts";
 import {
   BookOpen,
   ChevronDown,
@@ -98,6 +102,8 @@ export function App() {
 
   // ACP 对话状态
   const [chatInput, setChatInput] = useState("");
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
   const [permissionMode, setPermissionMode] = useState<"auto" | "full">("auto");
   const [isStreamingChat, setIsStreamingChat] = useState(false);
   const [expandedTraceIds, setExpandedTraceIds] = useState<
@@ -140,6 +146,15 @@ export function App() {
     queryFn: workbenchApi.getAgents,
     refetchInterval: 10_000,
   });
+  const modelsQuery = useQuery({
+    queryKey: ["acp-models"],
+    queryFn: workbenchApi.getAcpModels,
+  });
+
+  const modelOptions =
+    availableModels.length > 0 ? availableModels : (modelsQuery.data ?? []);
+  const activeModelId =
+    selectedModelId || modelOptions[0]?.value || "gemini-4-neon";
   const mcpServersQuery = useQuery({
     queryKey: ["mcp-servers"],
     queryFn: workbenchApi.getMcpServers,
@@ -504,10 +519,20 @@ export function App() {
           conversationId: targetThreadId,
           projectId: targetProjectId,
           agentId: "antigravity-acp",
+          modelId: activeModelId,
           prompt,
           permissionMode,
         },
         (ev) => {
+          if (ev.type === "session") {
+            if (ev.availableModels && ev.availableModels.length > 0) {
+              setAvailableModels(ev.availableModels);
+            }
+            if (ev.currentModel && !selectedModelId) {
+              setSelectedModelId(ev.currentModel);
+            }
+            return;
+          }
           updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
             prev.map((m) => {
               if (m.id !== assistantMsgId) return m;
@@ -1034,12 +1059,39 @@ export function App() {
                   className="w-full resize-none bg-transparent text-sm outline-none"
                 />
                 <div className="mt-2 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span
                       className={`rounded-md border px-2 py-0.5 font-medium ${theme.panel}`}
                     >
                       Antigravity CLI (ACP)
                     </span>
+                    <select
+                      value={activeModelId}
+                      onChange={(e) => setSelectedModelId(e.target.value)}
+                      className={`rounded-md border px-2 py-0.5 text-xs outline-none ${theme.panel}`}
+                      title="切换底层模型"
+                    >
+                      {modelOptions.length > 0 ? (
+                        modelOptions.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.name}
+                          </option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="gemini-4-neon">Gemini 4 Neon</option>
+                          <option value="gemini-4-carbon">
+                            Gemini 4 Carbon
+                          </option>
+                          <option value="claude-sonnet-5-5">
+                            Claude Sonnet 5.5
+                          </option>
+                          <option value="claude-opus-5-5">
+                            Claude Opus 5.5
+                          </option>
+                        </>
+                      )}
+                    </select>
                     <button
                       type="button"
                       onClick={() =>
