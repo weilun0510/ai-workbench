@@ -5,4 +5,5 @@ dist/
 *.log
 .env
 .env.*
+apps/server/.plugin-secrets.json
 apps/desktop/src-tauri/target/

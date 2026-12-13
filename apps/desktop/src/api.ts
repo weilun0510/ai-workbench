@@ -11,6 +11,8 @@ import type {
   ChatRunRequest,
   CreateCanvasInput,
   CreateMemoryInput,
+  CreatePluginInput,
+  ExternalPlugin,
   GitWorkspaceStatus,
   HealthResponse,
   MemoryItem,
@@ -25,6 +27,7 @@ import type {
   TerminalEvent,
   TerminalScriptsDiscovery,
   TerminalSession,
+  UpdatePluginInput,
 } from "@workbench/contracts";
 
 const API_BASE = "http://127.0.0.1:4310/api";
@@ -46,6 +49,19 @@ export const workbenchApi = {
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
   getAcpModels: () => fetchJson<AcpModelOption[]>("/acp/models"),
   getMcpServers: () => fetchJson<BuiltInMcpServerInfo[]>("/mcp/servers"),
+  getPlugins: () => fetchJson<ExternalPlugin[]>("/plugins"),
+  createPlugin: (input: CreatePluginInput) =>
+    fetchJson<ExternalPlugin>("/plugins", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updatePlugin: (id: string, input: UpdatePluginInput) =>
+    fetchJson<ExternalPlugin>(`/plugins/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  deletePlugin: (id: string) =>
+    fetchJson<{ ok: boolean }>(`/plugins/${id}`, { method: "DELETE" }),
   getProjects: () => fetchJson<ProjectWorkspace[]>("/projects"),
   pickNativeFolder: () =>
     fetchJson<{ path: string | null }>("/projects/pick-folder", {

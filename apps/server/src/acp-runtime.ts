@@ -11,6 +11,7 @@ import type {
 } from "@workbench/contracts";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import { listMemories } from "./memory-store.js";
+import { resolveEnabledPluginMcpServers } from "./plugin-store.js";
 import { getProjectOrDefault } from "./project-store.js";
 import { buildResumeHistoryBlock } from "./thread-store.js";
 import { WORKSPACE_ROOT } from "./workspace.js";
@@ -281,7 +282,11 @@ async function getOrCreateConversation(
     });
 
     let sessionBuilder = connection.agent.buildSession(projectPath);
-    for (const mcpServer of getBuiltInAcpMcpServers()) {
+    const allMcpServers = [
+      ...getBuiltInAcpMcpServers(),
+      ...(await resolveEnabledPluginMcpServers()),
+    ];
+    for (const mcpServer of allMcpServers) {
       sessionBuilder = sessionBuilder.withMcpServer(mcpServer);
     }
     const session = await sessionBuilder.start();
@@ -335,6 +340,12 @@ export function disposeConversation(conversationId: string): void {
     existing.child.kill("SIGTERM");
   } catch {
     // ignore
+  }
+}
+
+export function disposeAllConversations(): void {
+  for (const id of [...activeConversations.keys()]) {
+    disposeConversation(id);
   }
 }
 

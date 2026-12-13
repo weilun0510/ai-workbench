@@ -77,6 +77,65 @@ export const BuiltInMcpServerInfoSchema = z.object({
 export type BuiltInMcpServerInfo = z.infer<typeof BuiltInMcpServerInfoSchema>;
 
 /**
+ * 2.6 扩展插件中心契约 (外部 HTTP/Stdio MCP 插件 + 独立密钥隔离)
+ */
+export const PluginTransportSchema = z.enum(["http", "stdio"]);
+export type PluginTransport = z.infer<typeof PluginTransportSchema>;
+
+export const PluginCategorySchema = z.enum([
+  "design",
+  "docs",
+  "automation",
+  "database",
+  "custom",
+]);
+export type PluginCategory = z.infer<typeof PluginCategorySchema>;
+
+export const ExternalPluginSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  category: PluginCategorySchema,
+  transport: PluginTransportSchema,
+  enabled: z.boolean(),
+  url: z.string().optional(),
+  authHeaderName: z.string().optional(),
+  authHeaderPrefix: z.string().optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  requiresSecret: z.boolean().default(false),
+  secretHint: z.string().optional(),
+  hasSecret: z.boolean().default(false),
+  isPreset: z.boolean().default(false),
+  docHint: z.string().optional(),
+});
+export type ExternalPlugin = z.infer<typeof ExternalPluginSchema>;
+
+export const CreatePluginInputSchema = z.object({
+  name: z.string().min(1, "插件名称不能为空"),
+  description: z.string().default("自定义外部 MCP 插件"),
+  category: PluginCategorySchema.default("custom"),
+  transport: PluginTransportSchema,
+  url: z.string().optional(),
+  authHeaderName: z.string().optional(),
+  authHeaderPrefix: z.string().optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  secretValue: z.string().optional(),
+  enabled: z.boolean().default(true),
+});
+export type CreatePluginInput = z.infer<typeof CreatePluginInputSchema>;
+
+export const UpdatePluginInputSchema = z.object({
+  enabled: z.boolean().optional(),
+  url: z.string().optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  secretValue: z.string().optional(),
+});
+export type UpdatePluginInput = z.infer<typeof UpdatePluginInputSchema>;
+
+/**
  * 3. ACP 对话运行与流式事件契约 (Nook RunEvent × ACP SessionUpdate)
  */
 export const AcpModelOptionSchema = z.object({

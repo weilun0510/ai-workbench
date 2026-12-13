@@ -36,6 +36,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workbenchApi } from "./api";
 import { CanvasWorkspace } from "./components/CanvasWorkspace";
+import { PluginsManager } from "./components/PluginsManager";
 import { isTauriRuntime, nativeBrowserClient } from "./lib/browser-client";
 
 type MainMode = "chat" | "customize";
@@ -1433,6 +1434,8 @@ export function App() {
                 )}
               </div>
             </section>
+
+            <PluginsManager dark={dark} />
 
             <section className="space-y-3">
               <h2 className="text-sm font-semibold">

@@ -4,16 +4,19 @@ import {
   ChatRunRequestSchema,
   CreateCanvasInputSchema,
   CreateMemoryInputSchema,
+  CreatePluginInputSchema,
   SaveCanvasInputSchema,
   SaveThreadInputSchema,
   SetBackupRemoteInputSchema,
   StartTerminalInputSchema,
+  UpdatePluginInputSchema,
 } from "@workbench/contracts";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { stream } from "hono/streaming";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import {
+  disposeAllConversations,
   disposeConversation,
   getCachedAcpModels,
   listBuiltInMcpServers,
@@ -39,6 +42,12 @@ import {
   toggleMemoryPin,
 } from "./memory-store.js";
 import { listWorkspaceNotes, readNoteBySlug } from "./notes-reader.js";
+import {
+  createPlugin,
+  deletePlugin,
+  listPlugins,
+  updatePlugin,
+} from "./plugin-store.js";
 import {
   addProject,
   getProjectOrDefault,
@@ -99,6 +108,49 @@ app.get("/api/acp/models", (c) => {
 
 app.get("/api/mcp/servers", (c) => {
   return c.json(listBuiltInMcpServers());
+});
+
+app.get("/api/plugins", async (c) => {
+  const plugins = await listPlugins();
+  return c.json(plugins);
+});
+
+app.post("/api/plugins", async (c) => {
+  const body = await c.req.json();
+  const parsed = CreatePluginInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  try {
+    const created = await createPlugin(parsed.data);
+    disposeAllConversations();
+    return c.json(created, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.patch("/api/plugins/:id", async (c) => {
+  const body = await c.req.json();
+  const parsed = UpdatePluginInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  const updated = await updatePlugin(c.req.param("id"), parsed.data);
+  if (!updated) {
+    return c.json({ error: "Plugin not found" }, 404);
+  }
+  disposeAllConversations();
+  return c.json(updated);
+});
+
+app.delete("/api/plugins/:id", async (c) => {
+  const ok = await deletePlugin(c.req.param("id"));
+  if (ok) {
+    disposeAllConversations();
+  }
+  return c.json({ ok });
 });
 
 app.get("/api/projects", async (c) => {
