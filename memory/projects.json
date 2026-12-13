@@ -2,8 +2,15 @@
   {
     "id": "ws_weilun_primary",
     "name": "ai-workbench",
-    "path": "/Users/chenweilun/.gemini/antigravity/scratch/ai-workbench",
+    "path": "/Users/chenweilun/Documents/my-github/ai-workbench",
     "isDefault": true,
     "createdAt": "2026-12-11T12:26:54.160Z"
+  },
+  {
+    "id": "proj_88fc0437",
+    "name": "online-annual-meeting",
+    "path": "/Users/chenweilun/Documents/my-github/online-annual-meeting",
+    "isDefault": false,
+    "createdAt": "2026-12-11T13:14:39.450Z"
   }
 ]

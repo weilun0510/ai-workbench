@@ -1,0 +1,61 @@
+[
+  {
+    "id": "figma-desktop",
+    "name": "Figma 桌面端 (Dev Mode MCP)",
+    "description": "直连本机打开的 Figma 桌面客户端，读取当前选中画板/图层结构与设计 Token，无需额外 Token。",
+    "category": "design",
+    "transport": "http",
+    "enabled": false,
+    "url": "http://127.0.0.1:3845/mcp",
+    "requiresSecret": false,
+    "isPreset": true,
+    "docHint": "在 Figma 桌面端 Preferences 开启 Enable Dev Mode MCP Server 后打开此开关即可。"
+  },
+  {
+    "id": "figma-remote",
+    "name": "Figma 官方远程 MCP",
+    "description": "通过 Figma 官方远程 MCP 服务读取任意 Figma 文件链接的设计上下文与组件规范。",
+    "category": "design",
+    "transport": "http",
+    "enabled": false,
+    "url": "https://mcp.figma.com/mcp",
+    "authHeaderName": "Authorization",
+    "authHeaderPrefix": "Bearer ",
+    "requiresSecret": true,
+    "secretHint": "输入 Figma Personal Access Token (figd_...)",
+    "isPreset": true,
+    "docHint": "在 Figma Account Settings -> Personal Access Tokens 生成只读 Token。"
+  },
+  {
+    "id": "context7",
+    "name": "Context7 最新官方文档",
+    "description": "实时检索 React 19 / Next.js / Hono / Tauri 等开源库最新官方 API 文档，避免 AI 写出过时接口。",
+    "category": "docs",
+    "transport": "stdio",
+    "enabled": false,
+    "command": "npx",
+    "args": [
+      "-y",
+      "@upstash/context7-mcp"
+    ],
+    "requiresSecret": false,
+    "isPreset": true,
+    "docHint": "免密钥，开启后直接让 Agent 查最新库文档即可。"
+  },
+  {
+    "id": "playwright",
+    "name": "Playwright 浏览器自动化",
+    "description": "为 Agent 提供无头/有头浏览器点击、表单验证与页面回归测试能力。",
+    "category": "automation",
+    "transport": "stdio",
+    "enabled": false,
+    "command": "npx",
+    "args": [
+      "-y",
+      "@playwright/mcp@latest"
+    ],
+    "requiresSecret": false,
+    "isPreset": true,
+    "docHint": "免密钥，适合前端页面联调与端到端回归测试。"
+  }
+]
