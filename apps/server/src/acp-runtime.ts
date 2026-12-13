@@ -12,6 +12,7 @@ import type {
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import { listMemories } from "./memory-store.js";
 import { getProjectOrDefault } from "./project-store.js";
+import { buildResumeHistoryBlock } from "./thread-store.js";
 import { WORKSPACE_ROOT } from "./workspace.js";
 
 const serverSrcDir = path.dirname(fileURLToPath(import.meta.url));
@@ -384,20 +385,34 @@ export async function runAcpPromptStream(
     availableModels: managed.availableModels,
   });
 
-  // 首次对话自动前置注入 Pinned 永久记忆（跨会话、跨 Agent 生效）
+  // 首次对话自动前置注入 Pinned 永久记忆 + 重启后历史会话摘要（跨会话、跨重启无缝衔接）
   let finalPrompt = req.prompt;
-  if (!managed.injectedPinnedMemories && pinnedMemories.length > 0) {
-    const memoryLines = pinnedMemories
-      .map((m, idx) => `${idx + 1}. [${m.category}] ${m.title}: ${m.content}`)
-      .join("\n");
-    finalPrompt = [
-      "<pinned_workbench_memories>",
-      "以下是用户在个人工作台中常驻置顶（Pinned）的偏好与工程规范，本次会话请始终遵守：",
-      memoryLines,
-      "</pinned_workbench_memories>",
-      "",
-      req.prompt,
-    ].join("\n");
+  if (!managed.injectedPinnedMemories) {
+    const prefixBlocks: string[] = [];
+    if (pinnedMemories.length > 0) {
+      const memoryLines = pinnedMemories
+        .map(
+          (m, idx) => `${idx + 1}. [${m.category}] ${m.title}: ${m.content}`,
+        )
+        .join("\n");
+      prefixBlocks.push(
+        [
+          "<pinned_workbench_memories>",
+          "以下是用户在个人工作台中常驻置顶（Pinned）的偏好与工程规范，本次会话请始终遵守：",
+          memoryLines,
+          "</pinned_workbench_memories>",
+        ].join("\n"),
+      );
+    }
+
+    const resumedHistory = await buildResumeHistoryBlock(req.conversationId);
+    if (resumedHistory) {
+      prefixBlocks.push(resumedHistory);
+    }
+
+    if (prefixBlocks.length > 0) {
+      finalPrompt = `${prefixBlocks.join("\n\n")}\n\n${req.prompt}`;
+    }
     managed.injectedPinnedMemories = true;
   }
 

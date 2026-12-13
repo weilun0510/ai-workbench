@@ -5,6 +5,8 @@ import {
   CreateCanvasInputSchema,
   CreateMemoryInputSchema,
   SaveCanvasInputSchema,
+  SaveThreadInputSchema,
+  SetBackupRemoteInputSchema,
   StartTerminalInputSchema,
 } from "@workbench/contracts";
 import { Hono } from "hono";
@@ -18,6 +20,11 @@ import {
   runAcpPromptStream,
   triggerAgyLogin,
 } from "./acp-runtime.js";
+import {
+  getBackupStatus,
+  setBackupRemote,
+  syncBackupToCloud,
+} from "./backup-service.js";
 import {
   createCanvas,
   listCanvases,
@@ -45,6 +52,11 @@ import {
   stopTerminalSession,
   subscribeTerminalSession,
 } from "./terminal.js";
+import {
+  deletePersistedThread,
+  listPersistedThreads,
+  savePersistedThread,
+} from "./thread-store.js";
 import { WORKSPACE_ID, WORKSPACE_NAME } from "./workspace.js";
 
 const app = new Hono();
@@ -158,6 +170,58 @@ app.post("/api/chat/run", async (c) => {
 app.delete("/api/chat/sessions/:conversationId", (c) => {
   disposeConversation(c.req.param("conversationId"));
   return c.json({ ok: true });
+});
+
+app.get("/api/threads", async (c) => {
+  const threads = await listPersistedThreads(c.req.query("projectId"));
+  return c.json(threads);
+});
+
+app.put("/api/threads/:id", async (c) => {
+  const body = await c.req.json();
+  const parsed = SaveThreadInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  const saved = await savePersistedThread(c.req.param("id"), parsed.data);
+  return c.json(saved);
+});
+
+app.delete("/api/threads/:id", async (c) => {
+  const id = c.req.param("id");
+  disposeConversation(id);
+  const ok = await deletePersistedThread(id);
+  return c.json({ ok });
+});
+
+app.get("/api/backup/status", async (c) => {
+  const status = await getBackupStatus();
+  return c.json(status);
+});
+
+app.post("/api/backup/remote", async (c) => {
+  const body = await c.req.json();
+  const parsed = SetBackupRemoteInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  try {
+    const status = await setBackupRemote(parsed.data.remoteUrl);
+    return c.json(status);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.post("/api/backup/sync", async (c) => {
+  try {
+    const result = await syncBackupToCloud();
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 500);
+  }
 });
 
 app.get("/api/memories", async (c) => {

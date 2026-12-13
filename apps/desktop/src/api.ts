@@ -2,6 +2,8 @@ import type {
   AcpAgentStatus,
   AcpModelOption,
   AddProjectInput,
+  BackupStatus,
+  BackupSyncResult,
   BuiltInMcpServerInfo,
   CanvasDocument,
   CanvasSummary,
@@ -14,8 +16,11 @@ import type {
   MemoryItem,
   NoteDetail,
   NoteSummary,
+  PersistedThread,
   ProjectWorkspace,
   SaveCanvasInput,
+  SaveThreadInput,
+  SetBackupRemoteInput,
   StartTerminalInput,
   TerminalEvent,
   TerminalScriptsDiscovery,
@@ -61,6 +66,27 @@ export const workbenchApi = {
     fetchJson<{ ok: boolean }>(`/chat/sessions/${conversationId}`, {
       method: "DELETE",
     }),
+  getThreads: (projectId?: string) =>
+    fetchJson<PersistedThread[]>(
+      projectId
+        ? `/threads?projectId=${encodeURIComponent(projectId)}`
+        : "/threads",
+    ),
+  saveThread: (id: string, input: SaveThreadInput) =>
+    fetchJson<PersistedThread>(`/threads/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteThread: (id: string) =>
+    fetchJson<{ ok: boolean }>(`/threads/${id}`, { method: "DELETE" }),
+  getBackupStatus: () => fetchJson<BackupStatus>("/backup/status"),
+  setBackupRemote: (input: SetBackupRemoteInput) =>
+    fetchJson<BackupStatus>("/backup/remote", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  syncBackupToCloud: () =>
+    fetchJson<BackupSyncResult>("/backup/sync", { method: "POST" }),
   async streamChatRun(
     input: ChatRunRequest,
     onEvent: (event: ChatRunEvent) => void,

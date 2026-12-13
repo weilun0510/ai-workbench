@@ -229,6 +229,69 @@ export type TerminalEvent =
   | { type: "error"; message: string };
 
 /**
+ * 6.5 持久化聊天线程契约 (对齐波波 workbench-08 会话恢复原则)
+ */
+export const ToolTraceItemSchema = z.object({
+  toolCallId: z.string(),
+  title: z.string(),
+  status: z.string(),
+});
+export type ToolTraceItem = z.infer<typeof ToolTraceItemSchema>;
+
+export const PersistedChatMessageSchema = z.object({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
+  thought: z.string().optional(),
+  tools: z.array(ToolTraceItemSchema).optional(),
+  needsLogin: z.boolean().optional(),
+  timestamp: z.string(),
+});
+export type PersistedChatMessage = z.infer<typeof PersistedChatMessageSchema>;
+
+export const PersistedThreadSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  title: z.string(),
+  messages: z.array(PersistedChatMessageSchema),
+  updatedAt: z.string(),
+});
+export type PersistedThread = z.infer<typeof PersistedThreadSchema>;
+
+export const SaveThreadInputSchema = z.object({
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  messages: z.array(PersistedChatMessageSchema),
+});
+export type SaveThreadInput = z.infer<typeof SaveThreadInputSchema>;
+
+/**
+ * 6.6 GitHub 私有仓库云备份契约
+ */
+export const BackupStatusSchema = z.object({
+  branch: z.string(),
+  remoteUrl: z.string().nullable(),
+  dirtyDataCount: z.number(),
+  aheadCount: z.number(),
+  lastCommitTime: z.string().nullable(),
+  lastCommitMessage: z.string().nullable(),
+});
+export type BackupStatus = z.infer<typeof BackupStatusSchema>;
+
+export const SetBackupRemoteInputSchema = z.object({
+  remoteUrl: z.string().min(1, "远端仓库地址不能为空"),
+});
+export type SetBackupRemoteInput = z.infer<typeof SetBackupRemoteInputSchema>;
+
+export const BackupSyncResultSchema = z.object({
+  ok: z.boolean(),
+  committed: z.boolean(),
+  pushed: z.boolean(),
+  message: z.string(),
+});
+export type BackupSyncResult = z.infer<typeof BackupSyncResultSchema>;
+
+/**
  * 7. Server 健康与受控工作区状态契约
  */
 export const HealthResponseSchema = z.object({

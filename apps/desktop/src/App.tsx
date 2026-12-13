@@ -8,6 +8,8 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Cloud,
+  CloudUpload,
   Cpu,
   Folder,
   FolderGit2,
@@ -99,6 +101,14 @@ export function App() {
   const [activeThreadIdByProject, setActiveThreadIdByProject] = useState<
     Record<string, string>
   >({});
+  const hydratedThreadsRef = useRef(false);
+
+  // 云端备份状态
+  const [remoteUrlInput, setRemoteUrlInput] = useState("");
+  const [backupNotice, setBackupNotice] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   // ACP 对话状态
   const [chatInput, setChatInput] = useState("");
@@ -163,6 +173,42 @@ export function App() {
     queryKey: ["projects"],
     queryFn: workbenchApi.getProjects,
   });
+  const persistedThreadsQuery = useQuery({
+    queryKey: ["threads"],
+    queryFn: () => workbenchApi.getThreads(),
+  });
+  const backupStatusQuery = useQuery({
+    queryKey: ["backup-status"],
+    queryFn: workbenchApi.getBackupStatus,
+    refetchInterval: 15_000,
+  });
+
+  // 启动时从本地 memory/threads.json 恢复所有项目的历史对话记录
+  useEffect(() => {
+    const list = persistedThreadsQuery.data;
+    if (!list || hydratedThreadsRef.current) return;
+    hydratedThreadsRef.current = true;
+    if (list.length === 0) return;
+
+    const grouped: Record<string, ChatThread[]> = {};
+    for (const t of list) {
+      const arr = grouped[t.projectId] ?? [];
+      arr.push({
+        id: t.id,
+        projectId: t.projectId,
+        title: t.title,
+        messages: t.messages.map((m) => ({ ...m, streaming: false })),
+      });
+      grouped[t.projectId] = arr;
+    }
+    setThreadsByProject((prev) => ({ ...grouped, ...prev }));
+  }, [persistedThreadsQuery.data]);
+
+  useEffect(() => {
+    if (backupStatusQuery.data?.remoteUrl && !remoteUrlInput) {
+      setRemoteUrlInput(backupStatusQuery.data.remoteUrl);
+    }
+  }, [backupStatusQuery.data?.remoteUrl, remoteUrlInput]);
 
   const activeProject =
     projectsQuery.data?.find((p) => p.id === selectedProjectId) ??
@@ -300,6 +346,51 @@ export function App() {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
+
+  const setBackupRemoteMutation = useMutation({
+    mutationFn: workbenchApi.setBackupRemote,
+    onSuccess: () => {
+      setBackupNotice({ ok: true, text: "已保存远端 GitHub 私有仓库地址。" });
+      queryClient.invalidateQueries({ queryKey: ["backup-status"] });
+    },
+    onError: (err) => {
+      setBackupNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const syncBackupMutation = useMutation({
+    mutationFn: workbenchApi.syncBackupToCloud,
+    onSuccess: (res) => {
+      setBackupNotice({ ok: res.ok, text: res.message });
+      queryClient.invalidateQueries({ queryKey: ["backup-status"] });
+      queryClient.invalidateQueries({ queryKey: ["git-status"] });
+    },
+    onError: (err) => {
+      setBackupNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    },
+  });
+
+  const handleDeleteThread = async (projId: string, threadId: string) => {
+    await workbenchApi.deleteThread(threadId).catch(() => {});
+    setThreadsByProject((prev) => {
+      const list = (prev[projId] ?? []).filter((t) => t.id !== threadId);
+      return { ...prev, [projId]: list };
+    });
+    if (activeThreadIdByProject[projId] === threadId) {
+      setActiveThreadIdByProject((prev) => {
+        const next = { ...prev };
+        delete next[projId];
+        return next;
+      });
+    }
+    queryClient.invalidateQueries({ queryKey: ["backup-status"] });
+  };
 
   const handlePickNativeFolder = async () => {
     setAddProjectError(null);
@@ -513,6 +604,39 @@ export function App() {
     const controller = new AbortController();
     chatAbortRef.current = controller;
 
+    // 在闭包里维护本次会话的权威消息快照，结束后落盘至 memory/threads.json
+    const currentThreadTitle =
+      activeThread?.title && activeThread.title !== "默认对话" && activeThread.title !== "新对话"
+        ? activeThread.title
+        : inferredTitle;
+    let latestMessages: ChatMessageItem[] = [
+      ...messages,
+      { id: userMsgId, role: "user", content: prompt, timestamp: time },
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        thought: "",
+        tools: [],
+        streaming: true,
+        timestamp: time,
+      },
+    ];
+
+    const applyAssistantPatch = (
+      patcher: (msg: ChatMessageItem) => ChatMessageItem,
+    ) => {
+      latestMessages = latestMessages.map((m) =>
+        m.id === assistantMsgId ? patcher(m) : m,
+      );
+      updateThreadMessages(
+        targetProjectId,
+        targetThreadId,
+        (prev) => prev.map((m) => (m.id === assistantMsgId ? patcher(m) : m)),
+        currentThreadTitle,
+      );
+    };
+
     try {
       await workbenchApi.streamChatRun(
         {
@@ -533,80 +657,78 @@ export function App() {
             }
             return;
           }
-          updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
-            prev.map((m) => {
-              if (m.id !== assistantMsgId) return m;
-              if (ev.type === "text") {
-                return { ...m, content: m.content + ev.text };
-              }
-              if (ev.type === "thought") {
-                return { ...m, thought: (m.thought ?? "") + ev.text };
-              }
-              if (ev.type === "tool") {
-                const existing = m.tools ?? [];
-                const idx = existing.findIndex(
-                  (t) => t.toolCallId === ev.toolCallId,
-                );
-                const nextTools =
-                  idx >= 0
-                    ? existing.map((t, i) =>
-                        i === idx
-                          ? { ...t, title: ev.title, status: ev.status }
-                          : t,
-                      )
-                    : [
-                        ...existing,
-                        {
-                          toolCallId: ev.toolCallId,
-                          title: ev.title,
-                          status: ev.status,
-                        },
-                      ];
-                return { ...m, tools: nextTools };
-              }
-              if (ev.type === "error") {
-                return {
-                  ...m,
-                  content: m.content
-                    ? `${m.content}\n\n[错误] ${ev.message}`
-                    : ev.message,
-                  needsLogin: ev.needsLogin,
-                  streaming: false,
-                };
-              }
-              if (ev.type === "done") {
-                return { ...m, streaming: false };
-              }
-              return m;
-            }),
-          );
+          if (ev.type === "text") {
+            applyAssistantPatch((m) => ({ ...m, content: m.content + ev.text }));
+          } else if (ev.type === "thought") {
+            applyAssistantPatch((m) => ({
+              ...m,
+              thought: (m.thought ?? "") + ev.text,
+            }));
+          } else if (ev.type === "tool") {
+            applyAssistantPatch((m) => {
+              const existing = m.tools ?? [];
+              const idx = existing.findIndex(
+                (t) => t.toolCallId === ev.toolCallId,
+              );
+              const nextTools =
+                idx >= 0
+                  ? existing.map((t, i) =>
+                      i === idx
+                        ? { ...t, title: ev.title, status: ev.status }
+                        : t,
+                    )
+                  : [
+                      ...existing,
+                      {
+                        toolCallId: ev.toolCallId,
+                        title: ev.title,
+                        status: ev.status,
+                      },
+                    ];
+              return { ...m, tools: nextTools };
+            });
+          } else if (ev.type === "error") {
+            applyAssistantPatch((m) => ({
+              ...m,
+              content: m.content
+                ? `${m.content}\n\n[错误] ${ev.message}`
+                : ev.message,
+              needsLogin: ev.needsLogin,
+              streaming: false,
+            }));
+          } else if (ev.type === "done") {
+            applyAssistantPatch((m) => ({ ...m, streaming: false }));
+          }
         },
         controller.signal,
       );
     } catch (err) {
       if (!controller.signal.aborted) {
         const message = err instanceof Error ? err.message : String(err);
-        updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? { ...m, content: message, streaming: false }
-              : m,
-          ),
-        );
+        applyAssistantPatch((m) => ({
+          ...m,
+          content: message,
+          streaming: false,
+        }));
       }
     } finally {
       setIsStreamingChat(false);
-      updateThreadMessages(targetProjectId, targetThreadId, (prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId ? { ...m, streaming: false } : m,
-        ),
-      );
+      applyAssistantPatch((m) => ({ ...m, streaming: false }));
+      // 落盘保存该历史会话到 memory/threads.json
+      void workbenchApi
+        .saveThread(targetThreadId, {
+          projectId: targetProjectId,
+          title: currentThreadTitle,
+          messages: latestMessages.map(({ streaming: _s, ...rest }) => rest),
+        })
+        .catch(() => {});
       queryClient.invalidateQueries({ queryKey: ["git-status"] });
       queryClient.invalidateQueries({ queryKey: ["memories"] });
       queryClient.invalidateQueries({ queryKey: ["notes"] });
       queryClient.invalidateQueries({ queryKey: ["note"] });
       queryClient.invalidateQueries({ queryKey: ["canvases"] });
       queryClient.invalidateQueries({ queryKey: ["canvas"] });
+      queryClient.invalidateQueries({ queryKey: ["backup-status"] });
       queryClient.invalidateQueries({ queryKey: ["health"] });
     }
   };
@@ -828,24 +950,40 @@ export function App() {
                     {isSelected && (
                       <div className="space-y-0.5 pl-4">
                         {threads.map((thread) => (
-                          <button
+                          <div
                             key={thread.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveThreadIdByProject((prev) => ({
-                                ...prev,
-                                [proj.id]: thread.id,
-                              }));
-                              setMainMode("chat");
-                            }}
-                            className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-xs transition ${
+                            className={`group/thread flex items-center justify-between rounded-md px-2.5 py-1 text-xs transition ${
                               mainMode === "chat" && thread.id === activeThreadId
                                 ? theme.activeItem
                                 : theme.hoverItem
                             }`}
                           >
-                            <span className="truncate">{thread.title}</span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveThreadIdByProject((prev) => ({
+                                  ...prev,
+                                  [proj.id]: thread.id,
+                                }));
+                                setMainMode("chat");
+                              }}
+                              className="min-w-0 flex-1 truncate text-left"
+                            >
+                              {thread.title}
+                            </button>
+                            {threads.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDeleteThread(proj.id, thread.id)
+                                }
+                                className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:text-red-500 group-hover/thread:block"
+                                title="删除该历史对话"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
                         ))}
                         <button
                           type="button"
@@ -888,6 +1026,37 @@ export function App() {
                 {healthQuery.data?.pinnedMemoryCount ?? 0} 条
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (backupStatusQuery.data?.remoteUrl) {
+                  syncBackupMutation.mutate();
+                } else {
+                  setMainMode("customize");
+                }
+              }}
+              disabled={syncBackupMutation.isPending}
+              className={`mt-2 flex w-full items-center justify-between rounded-md border px-2 py-1 text-[11px] transition ${theme.panel} hover:border-emerald-500/50`}
+              title="一键备份记忆、历史对话、笔记和画布到 GitHub 私有仓库"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Cloud className="h-3.5 w-3.5 text-emerald-500" />
+                <span>
+                  {syncBackupMutation.isPending
+                    ? "备份同步中..."
+                    : backupStatusQuery.data?.remoteUrl
+                      ? "一键云备份"
+                      : "配置云备份"}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] text-amber-500">
+                {(backupStatusQuery.data?.dirtyDataCount ?? 0) +
+                  (backupStatusQuery.data?.aheadCount ?? 0) >
+                0
+                  ? `待同步 ${(backupStatusQuery.data?.dirtyDataCount ?? 0) + (backupStatusQuery.data?.aheadCount ?? 0)}`
+                  : "已同步"}
+              </span>
+            </button>
           </div>
           <div className="flex items-center justify-between px-1">
             <button
@@ -1179,6 +1348,89 @@ export function App() {
                     </div>
                   </div>
                 ))}
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">
+                  云端备份与同步（GitHub 私有仓库）
+                </h2>
+                <button
+                  type="button"
+                  disabled={syncBackupMutation.isPending}
+                  onClick={() => syncBackupMutation.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                >
+                  <CloudUpload className="h-3.5 w-3.5" />
+                  <span>
+                    {syncBackupMutation.isPending ? "同步中..." : "立即备份上云"}
+                  </span>
+                </button>
+              </div>
+              <div className={`space-y-3 rounded-xl border p-3.5 ${theme.surface}`}>
+                <p className={`text-xs leading-relaxed ${theme.muted}`}>
+                  一键将你的个人记忆、历史聊天记录（threads.json）、笔记、无限画布与
+                  Skills 提交并推送到你的 GitHub 私有仓库（自动排除密钥文件）。
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!remoteUrlInput.trim()) return;
+                    setBackupRemoteMutation.mutate({
+                      remoteUrl: remoteUrlInput.trim(),
+                    });
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={remoteUrlInput}
+                    onChange={(e) => setRemoteUrlInput(e.target.value)}
+                    placeholder="粘贴你的 GitHub 私有仓库地址（https://github.com/... 或 git@github.com:...）"
+                    className={`flex-1 rounded-lg border px-3 py-1.5 font-mono text-xs outline-none ${theme.input}`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      !remoteUrlInput.trim() ||
+                      setBackupRemoteMutation.isPending
+                    }
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${theme.panel} hover:border-emerald-500/60 disabled:opacity-40`}
+                  >
+                    绑定仓库
+                  </button>
+                </form>
+                <div className="flex flex-wrap items-center gap-4 text-[11px]">
+                  <span className={theme.muted}>
+                    分支：
+                    <span className="font-mono text-zinc-900 dark:text-zinc-200">
+                      {backupStatusQuery.data?.branch ?? "main"}
+                    </span>
+                  </span>
+                  <span className={theme.muted}>
+                    待快照数据改动：
+                    <span className="font-mono text-amber-500">
+                      {backupStatusQuery.data?.dirtyDataCount ?? 0}
+                    </span>
+                  </span>
+                  <span className={theme.muted}>
+                    待推送提交：
+                    <span className="font-mono text-emerald-500">
+                      {backupStatusQuery.data?.aheadCount ?? 0}
+                    </span>
+                  </span>
+                </div>
+                {backupNotice && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-xs ${
+                      backupNotice.ok
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        : "bg-red-500/10 text-red-500"
+                    }`}
+                  >
+                    {backupNotice.text}
+                  </div>
+                )}
               </div>
             </section>
 
