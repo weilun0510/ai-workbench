@@ -17,6 +17,7 @@ import {
   FolderPlus,
   GitBranch,
   Globe,
+  ImagePlus,
   LogIn,
   MessageSquarePlus,
   Moon,
@@ -24,7 +25,6 @@ import {
   Pin,
   Play,
   Plug,
-  RotateCw,
   Send,
   Settings,
   Square,
@@ -35,9 +35,11 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workbenchApi } from "./api";
+import { BrowserWorkspace } from "./components/BrowserWorkspace";
 import { CanvasWorkspace } from "./components/CanvasWorkspace";
+import { GitPanel } from "./components/GitPanel";
 import { PluginsManager } from "./components/PluginsManager";
-import { isTauriRuntime, nativeBrowserClient } from "./lib/browser-client";
+import { isTauriRuntime } from "./lib/browser-client";
 
 type MainMode = "chat" | "customize";
 type RightTab = "browser" | "terminal" | "notes" | "canvas" | "git";
@@ -48,10 +50,24 @@ interface ToolTraceItem {
   status: string;
 }
 
+interface ChatImageDraft {
+  id: string;
+  name: string;
+  mimeType: string;
+  data: string; // base64 without data: prefix
+  previewUrl: string;
+}
+
 interface ChatMessageItem {
   id: string;
   role: "user" | "assistant";
   content: string;
+  images?: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    previewUrl: string;
+  }>;
   thought?: string;
   tools?: ToolTraceItem[];
   streaming?: boolean;
@@ -113,6 +129,8 @@ export function App() {
 
   // ACP 对话状态
   const [chatInput, setChatInput] = useState("");
+  const [pendingImages, setPendingImages] = useState<ChatImageDraft[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
   const [permissionMode, setPermissionMode] = useState<"auto" | "full">("auto");
@@ -131,12 +149,6 @@ export function App() {
 
   // 知识库选中状态
   const [selectedNoteSlug, setSelectedNoteSlug] = useState<string | null>(null);
-
-  // 内置浏览器状态（对应波波 Ch 94）
-  const [browserInputUrl, setBrowserInputUrl] = useState("https://usehook.cn");
-  const [browserLoadedUrl, setBrowserLoadedUrl] = useState<string | null>(null);
-  const [browserError, setBrowserError] = useState<string | null>(null);
-  const browserSlotRef = useRef<HTMLDivElement | null>(null);
 
   // 内置终端状态（对应波波 Ch 96）
   const [terminalSession, setTerminalSession] =
@@ -409,69 +421,47 @@ export function App() {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const syncNativeBrowser = useCallback(async () => {
-    if (!isTauri) return;
-    const shouldShow =
-      rightTab === "browser" && Boolean(browserLoadedUrl) && !isDraggingSplit;
-    const el = browserSlotRef.current;
-    if (!shouldShow || !el) {
-      await nativeBrowserClient.hideAll();
-      return;
+  const readImageFiles = useCallback((files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    for (const file of list.slice(0, 6)) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const commaIdx = result.indexOf(",");
+        if (commaIdx < 0) return;
+        const base64Data = result.slice(commaIdx + 1);
+        setPendingImages((prev) =>
+          prev.length >= 6
+            ? prev
+            : [
+                ...prev,
+                {
+                  id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  name: file.name || "screenshot.png",
+                  mimeType: file.type || "image/png",
+                  data: base64Data,
+                  previewUrl: result,
+                },
+              ],
+        );
+      };
+      reader.readAsDataURL(file);
     }
-    const rect = el.getBoundingClientRect();
-    await nativeBrowserClient.syncBounds(
-      "primary",
-      {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-      },
-      true,
-    );
-  }, [browserLoadedUrl, isDraggingSplit, isTauri, rightTab]);
+  }, []);
 
-  useEffect(() => {
-    void syncNativeBrowser();
-    const el = browserSlotRef.current;
-    if (!el || !isTauri) return;
-    const observer = new ResizeObserver(() => {
-      void syncNativeBrowser();
-    });
-    observer.observe(el);
-    window.addEventListener("resize", syncNativeBrowser);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", syncNativeBrowser);
-    };
-  }, [isTauri, syncNativeBrowser]);
-
-  const handleNavigateBrowser = async (targetUrl?: string) => {
-    const raw = (targetUrl ?? browserInputUrl).trim();
-    if (!raw) return;
-    setBrowserError(null);
-    if (!isTauri) {
-      setBrowserLoadedUrl(raw);
-      return;
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
     }
-    const el = browserSlotRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    try {
-      const normalized = await nativeBrowserClient.openOrNavigate(
-        "primary",
-        raw,
-        {
-          x: rect.left,
-          y: rect.top,
-          width: rect.width,
-          height: rect.height,
-        },
-      );
-      setBrowserInputUrl(normalized);
-      setBrowserLoadedUrl(normalized);
-    } catch (err) {
-      setBrowserError(err instanceof Error ? err.message : String(err));
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      readImageFiles(imageFiles);
     }
   };
 
@@ -572,23 +562,40 @@ export function App() {
 
   const handleSendChat = async () => {
     const prompt = chatInput.trim();
-    if (!prompt || isStreamingChat) return;
+    const attachedImages = [...pendingImages];
+    if ((!prompt && attachedImages.length === 0) || isStreamingChat) return;
 
     const targetProjectId = activeProjectId;
     const targetThreadId = activeThreadId;
     const userMsgId = `u_${Date.now()}`;
     const assistantMsgId = `a_${Date.now() + 1}`;
     const time = nowTimeLabel();
-    const inferredTitle = prompt.slice(0, 18);
+    const inferredTitle = prompt ? prompt.slice(0, 18) : "截图分析对话";
+    const messageImages =
+      attachedImages.length > 0
+        ? attachedImages.map(({ id, name, mimeType, previewUrl }) => ({
+            id,
+            name,
+            mimeType,
+            previewUrl,
+          }))
+        : undefined;
 
     setChatInput("");
+    setPendingImages([]);
     setIsStreamingChat(true);
     updateThreadMessages(
       targetProjectId,
       targetThreadId,
       (prev) => [
         ...prev,
-        { id: userMsgId, role: "user", content: prompt, timestamp: time },
+        {
+          id: userMsgId,
+          role: "user",
+          content: prompt || "（已附带截图）",
+          images: messageImages,
+          timestamp: time,
+        },
         {
           id: assistantMsgId,
           role: "assistant",
@@ -612,7 +619,13 @@ export function App() {
         : inferredTitle;
     let latestMessages: ChatMessageItem[] = [
       ...messages,
-      { id: userMsgId, role: "user", content: prompt, timestamp: time },
+      {
+        id: userMsgId,
+        role: "user",
+        content: prompt || "（已附带截图）",
+        images: messageImages,
+        timestamp: time,
+      },
       {
         id: assistantMsgId,
         role: "assistant",
@@ -646,6 +659,15 @@ export function App() {
           agentId: "antigravity-acp",
           modelId: activeModelId,
           prompt,
+          images:
+            attachedImages.length > 0
+              ? attachedImages.map(({ id, name, mimeType, data }) => ({
+                  id,
+                  name,
+                  mimeType,
+                  data,
+                }))
+              : undefined,
           permissionMode,
         },
         (ev) => {
@@ -1183,6 +1205,18 @@ export function App() {
                           : `border ${theme.surface}`
                       }`}
                     >
+                      {msg.images && msg.images.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-2">
+                          {msg.images.map((img) => (
+                            <img
+                              key={img.id}
+                              src={img.previewUrl}
+                              alt={img.name}
+                              className="max-h-40 rounded-lg border border-zinc-300/60 object-contain dark:border-zinc-700"
+                            />
+                          ))}
+                        </div>
+                      )}
                       {msg.content ||
                         (msg.streaming ? "模型思考中..." : "")}
                       {msg.needsLogin && (
@@ -1211,10 +1245,36 @@ export function App() {
               <div
                 className={`rounded-2xl border p-3 shadow-sm ${theme.surface}`}
               >
+                {pendingImages.length > 0 && (
+                  <div className="mb-2.5 flex flex-wrap gap-2">
+                    {pendingImages.map((img) => (
+                      <div key={img.id} className="group relative">
+                        <img
+                          src={img.previewUrl}
+                          alt={img.name}
+                          className="h-16 w-16 rounded-lg border border-zinc-300 object-cover dark:border-zinc-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingImages((prev) =>
+                              prev.filter((item) => item.id !== img.id),
+                            )
+                          }
+                          className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-zinc-900 text-white shadow hover:bg-red-500"
+                          title="移除截图"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
+                  onPaste={handleComposerPaste}
                   onKeyDown={(e) => {
                     if (
                       e.key === "Enter" &&
@@ -1225,11 +1285,33 @@ export function App() {
                       void handleSendChat();
                     }
                   }}
-                  placeholder="给 Antigravity CLI 下达指令（Enter 发送，Shift+Enter 换行）..."
+                  placeholder="给 Antigravity CLI 下达指令（Enter 发送，支持 Cmd+V 直接粘贴截图）..."
                   className="w-full resize-none bg-transparent text-sm outline-none"
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) {
+                      readImageFiles(e.target.files);
+                      e.target.value = "";
+                    }
+                  }}
                 />
                 <div className="mt-2 flex items-center justify-between">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${theme.panel} hover:border-emerald-500/60`}
+                      title="添加本地截图/设计图（也支持直接 Cmd+V 粘贴）"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>截图</span>
+                    </button>
                     <span
                       className={`rounded-md border px-2 py-0.5 font-medium ${theme.panel}`}
                     >
@@ -1288,7 +1370,9 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => void handleSendChat()}
-                      disabled={!chatInput.trim()}
+                      disabled={
+                        !chatInput.trim() && pendingImages.length === 0
+                      }
                       className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-white transition hover:opacity-90 disabled:opacity-30 dark:bg-zinc-100 dark:text-zinc-900"
                     >
                       <Send className="h-3.5 w-3.5" />
@@ -1622,71 +1706,11 @@ export function App() {
           })}
         </header>
 
-        {rightTab === "browser" && (
-          <div className="flex flex-1 flex-col overflow-hidden">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleNavigateBrowser();
-              }}
-              className={`flex items-center gap-2 border-b px-3 py-2 ${theme.panel}`}
-            >
-              <button
-                type="button"
-                onClick={() => void handleNavigateBrowser()}
-                className={`rounded p-1 ${theme.hoverItem}`}
-                title="重新加载"
-              >
-                <RotateCw className="h-3.5 w-3.5" />
-              </button>
-              <input
-                value={browserInputUrl}
-                onChange={(e) => setBrowserInputUrl(e.target.value)}
-                placeholder="输入网址（如 https://usehook.cn 或 http://localhost:3000）按回车访问..."
-                className={`flex-1 rounded-md border px-2.5 py-1 text-xs outline-none ${theme.input}`}
-              />
-              <button
-                type="submit"
-                className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
-              >
-                打开
-              </button>
-            </form>
-
-            {browserError && (
-              <div className="bg-red-500/10 px-3 py-2 text-xs text-red-500">
-                {browserError}
-              </div>
-            )}
-
-            <div
-              ref={browserSlotRef}
-              className="relative flex flex-1 items-center justify-center p-6 text-center"
-            >
-              {!browserLoadedUrl ? (
-                <div className="max-w-sm space-y-2">
-                  <Globe className={`mx-auto h-8 w-8 ${theme.subtle}`} />
-                  <p className="text-sm font-medium">
-                    波波 Nook 同款 Tauri 原生内置浏览器
-                  </p>
-                  <p className={`text-xs leading-relaxed ${theme.muted}`}>
-                    在上方地址栏输入网址按回车，将在此区域懒加载原生子 WebView。
-                  </p>
-                </div>
-              ) : !isTauri ? (
-                <div className="max-w-sm space-y-2">
-                  <p className="text-xs text-amber-500">
-                    请在 Tauri 原生桌面端内查看子 WebView：{browserLoadedUrl}
-                  </p>
-                </div>
-              ) : (
-                <span className={`text-xs ${theme.subtle}`}>
-                  原生 WebView 渲染中...
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+        <BrowserWorkspace
+          dark={dark}
+          visible={rightTab === "browser"}
+          isDraggingSplit={isDraggingSplit}
+        />
 
         {rightTab === "terminal" && (
           <div className="flex flex-1 flex-col overflow-hidden">
@@ -1770,30 +1794,12 @@ export function App() {
         )}
 
         {rightTab === "git" && (
-          <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium">工作区实时变更</span>
-              <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-emerald-600 dark:text-emerald-400">
-                branch: {gitQuery.data?.branch ?? "..."}
-              </span>
-            </div>
-            <div className={`rounded-xl border p-3 ${theme.surface}`}>
-              {gitQuery.data?.changes.length ? (
-                <ul className="divide-y divide-zinc-200/60 font-mono text-xs dark:divide-zinc-800">
-                  {gitQuery.data.changes.map((c) => (
-                    <li key={c.path} className="flex items-center gap-2.5 py-1.5">
-                      <span className="w-7 rounded bg-amber-500/15 px-1 py-0.5 text-center text-[11px] text-amber-600 dark:text-amber-400">
-                        {c.status}
-                      </span>
-                      <span className="truncate">{c.path}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className={`text-xs ${theme.muted}`}>工作区干净。</p>
-              )}
-            </div>
-          </div>
+          <GitPanel
+            dark={dark}
+            projectId={activeProjectId}
+            projectName={activeProjectName}
+            gitStatus={gitQuery.data}
+          />
         )}
       </section>
     </div>

@@ -144,12 +144,21 @@ export const AcpModelOptionSchema = z.object({
 });
 export type AcpModelOption = z.infer<typeof AcpModelOptionSchema>;
 
+export const ChatImageAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string().default("screenshot.png"),
+  mimeType: z.string().default("image/png"),
+  data: z.string().min(1), // base64 without data: prefix
+});
+export type ChatImageAttachment = z.infer<typeof ChatImageAttachmentSchema>;
+
 export const ChatRunRequestSchema = z.object({
   conversationId: z.string().min(1),
   projectId: z.string().optional(),
   agentId: z.string().default("antigravity-acp"),
   modelId: z.string().optional(),
-  prompt: z.string().min(1, "指令不能为空"),
+  prompt: z.string().default(""),
+  images: z.array(ChatImageAttachmentSchema).max(6).optional(),
   permissionMode: z.enum(["auto", "full"]).default("auto"),
 });
 export type ChatRunRequest = z.infer<typeof ChatRunRequestSchema>;
@@ -241,6 +250,27 @@ export const GitWorkspaceStatusSchema = z.object({
 });
 export type GitWorkspaceStatus = z.infer<typeof GitWorkspaceStatusSchema>;
 
+export const GitFileDiffResponseSchema = z.object({
+  path: z.string(),
+  status: z.string(),
+  diff: z.string(),
+});
+export type GitFileDiffResponse = z.infer<typeof GitFileDiffResponseSchema>;
+
+export const GitCommitInputSchema = z.object({
+  projectId: z.string().optional(),
+  message: z.string().min(1, "提交信息不能为空"),
+  files: z.array(z.string()).optional(),
+});
+export type GitCommitInput = z.infer<typeof GitCommitInputSchema>;
+
+export const GitCommitResultSchema = z.object({
+  ok: z.boolean(),
+  commitHash: z.string().nullable(),
+  summary: z.string(),
+});
+export type GitCommitResult = z.infer<typeof GitCommitResultSchema>;
+
 /**
  * 6. 内置终端工作区契约 (对齐波波《AI 编程实践》第 96 篇 workbench-24-terminal-workspace)
  */
@@ -301,6 +331,16 @@ export const PersistedChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
   content: z.string(),
+  images: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        mimeType: z.string(),
+        previewUrl: z.string(),
+      }),
+    )
+    .optional(),
   thought: z.string().optional(),
   tools: z.array(ToolTraceItemSchema).optional(),
   needsLogin: z.boolean().optional(),

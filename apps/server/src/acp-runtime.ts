@@ -434,7 +434,22 @@ export async function runAcpPromptStream(
   };
   abortSignal.addEventListener("abort", onAbort, { once: true });
 
-  const promptPromise = managed.session.prompt(finalPrompt).catch((err) => {
+  const promptBlocks: acp.ContentBlock[] = [];
+  for (const img of req.images ?? []) {
+    promptBlocks.push({
+      type: "image",
+      data: img.data,
+      mimeType: img.mimeType,
+    });
+  }
+  const textPayload =
+    finalPrompt.trim() ||
+    (promptBlocks.length > 0 ? "请查看我附带的截图并分析处理。" : "");
+  if (textPayload) {
+    promptBlocks.push({ type: "text", text: textPayload });
+  }
+
+  const promptPromise = managed.session.prompt(promptBlocks).catch((err) => {
     const message = err instanceof Error ? err.message : String(err);
     emit({
       type: "error",

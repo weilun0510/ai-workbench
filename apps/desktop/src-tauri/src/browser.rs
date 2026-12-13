@@ -76,6 +76,19 @@ pub async fn browser_open_or_navigate(
     let parsed = parse_safe_url(&url)?;
     let label = tab_label(&tab_id);
 
+    // 切换或打开当前标签前先隐藏其余受管子 WebView，避免多层重叠
+    let other_labels: Vec<String> = app
+        .state::<BrowserState>()
+        .managed_tabs
+        .lock()
+        .map(|s| s.iter().filter(|l| *l != &label).cloned().collect())
+        .unwrap_or_default();
+    for other in other_labels {
+        if let Some(wv) = app.get_webview(&other) {
+            let _ = wv.hide();
+        }
+    }
+
     if let Some(existing) = app.get_webview(&label) {
         existing
             .navigate(parsed.clone())

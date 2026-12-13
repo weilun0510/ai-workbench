@@ -13,6 +13,9 @@ import type {
   CreateMemoryInput,
   CreatePluginInput,
   ExternalPlugin,
+  GitCommitInput,
+  GitCommitResult,
+  GitFileDiffResponse,
   GitWorkspaceStatus,
   HealthResponse,
   MemoryItem,
@@ -162,6 +165,15 @@ export const workbenchApi = {
         ? `/git/status?projectId=${encodeURIComponent(projectId)}`
         : "/git/status",
     ),
+  getGitFileDiff: (file: string, projectId?: string) =>
+    fetchJson<GitFileDiffResponse>(
+      `/git/diff?file=${encodeURIComponent(file)}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`,
+    ),
+  commitGitChanges: (input: GitCommitInput) =>
+    fetchJson<GitCommitResult>("/git/commit", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   getTerminalScripts: (projectId?: string) =>
     fetchJson<TerminalScriptsDiscovery>(
       projectId

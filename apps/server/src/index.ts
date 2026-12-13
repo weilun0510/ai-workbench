@@ -5,6 +5,7 @@ import {
   CreateCanvasInputSchema,
   CreateMemoryInputSchema,
   CreatePluginInputSchema,
+  GitCommitInputSchema,
   SaveCanvasInputSchema,
   SaveThreadInputSchema,
   SetBackupRemoteInputSchema,
@@ -34,7 +35,11 @@ import {
   readCanvas,
   saveCanvas,
 } from "./canvas-store.js";
-import { inspectGitWorkspace } from "./git-inspector.js";
+import {
+  commitGitChanges,
+  inspectGitFileDiff,
+  inspectGitWorkspace,
+} from "./git-inspector.js";
 import {
   createMemory,
   deleteMemory,
@@ -199,6 +204,12 @@ app.post("/api/chat/run", async (c) => {
   if (!parsed.success) {
     return c.json({ error: parsed.error.flatten() }, 400);
   }
+  if (
+    !parsed.data.prompt.trim() &&
+    (!parsed.data.images || parsed.data.images.length === 0)
+  ) {
+    return c.json({ error: "请输入指令或附带截图" }, 400);
+  }
 
   c.header("Content-Type", "application/x-ndjson; charset=utf-8");
   c.header("Cache-Control", "no-cache");
@@ -354,6 +365,41 @@ app.get("/api/git/status", async (c) => {
   const project = await getProjectOrDefault(c.req.query("projectId"));
   const status = await inspectGitWorkspace(project.path);
   return c.json(status);
+});
+
+app.get("/api/git/diff", async (c) => {
+  const file = c.req.query("file");
+  if (!file) {
+    return c.json({ error: "缺少 file 参数" }, 400);
+  }
+  try {
+    const project = await getProjectOrDefault(c.req.query("projectId"));
+    const diff = await inspectGitFileDiff(project.path, file);
+    return c.json(diff);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
+});
+
+app.post("/api/git/commit", async (c) => {
+  const body = await c.req.json();
+  const parsed = GitCommitInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+  try {
+    const project = await getProjectOrDefault(parsed.data.projectId);
+    const result = await commitGitChanges(
+      project.path,
+      parsed.data.message,
+      parsed.data.files,
+    );
+    return c.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: message }, 400);
+  }
 });
 
 app.get("/api/terminal/scripts", async (c) => {
