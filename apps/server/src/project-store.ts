@@ -31,6 +31,17 @@ async function ensureProjectsLoaded(): Promise<ProjectWorkspace[]> {
     const raw = await fs.readFile(storePath, "utf-8");
     const parsed = JSON.parse(raw) as ProjectWorkspace[];
     if (Array.isArray(parsed) && parsed.length > 0) {
+      let mutated = false;
+      for (const item of parsed) {
+        if (item.isDefault && item.path !== WORKSPACE_ROOT) {
+          item.path = WORKSPACE_ROOT;
+          item.name = WORKSPACE_NAME;
+          mutated = true;
+        }
+      }
+      if (mutated) {
+        await persistProjects(parsed);
+      }
       return parsed;
     }
   } catch {
