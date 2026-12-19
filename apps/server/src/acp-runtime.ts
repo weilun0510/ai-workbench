@@ -8,12 +8,18 @@ import type {
   BuiltInMcpServerInfo,
   ChatRunEvent,
   ChatRunRequest,
+  UsageTurnRecord,
 } from "@workbench/contracts";
 import { detectLocalAcpAgents } from "./acp-detector.js";
 import { listMemories } from "./memory-store.js";
 import { resolveEnabledPluginMcpServers } from "./plugin-store.js";
 import { getProjectOrDefault } from "./project-store.js";
 import { buildResumeHistoryBlock } from "./thread-store.js";
+import {
+  estimateTurnCostUsd,
+  recordAccountTier,
+  recordUsageTurn,
+} from "./usage-store.js";
 import { WORKSPACE_ROOT } from "./workspace.js";
 
 const serverSrcDir = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +88,78 @@ interface ManagedAcpConversation {
   permissionMode: "auto" | "full";
   currentModel: string;
   availableModels: AcpModelOption[];
+  tierName?: string;
+  contextUsed: number;
+  contextSize: number;
+}
+
+function extractTierFromSessionMeta(
+  meta: Record<string, unknown> | null | undefined,
+): { name: string; id: string | null } | null {
+  if (!meta || typeof meta !== "object") return null;
+  const ag = meta.antigravity;
+  if (!ag || typeof ag !== "object") return null;
+  const tier = (ag as Record<string, unknown>).tier;
+  if (!tier || typeof tier !== "object") return null;
+  const name = (tier as Record<string, unknown>).name;
+  const id = (tier as Record<string, unknown>).id;
+  if (typeof name === "string" && name.trim()) {
+    return {
+      name: name.trim(),
+      id: typeof id === "string" && id.trim() ? id.trim() : null,
+    };
+  }
+  return null;
+}
+
+interface ExtractedAcpUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  cachedWriteTokens: number;
+  thoughtTokens: number;
+  totalTokens: number;
+}
+
+function toFiniteNonNegative(val: unknown): number {
+  return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+function extractUsageFromPromptResponse(
+  response: unknown,
+): ExtractedAcpUsage | null {
+  if (!response || typeof response !== "object") return null;
+  const maybeUsage = (response as Record<string, unknown>).usage;
+  if (!maybeUsage || typeof maybeUsage !== "object") return null;
+  const u = maybeUsage as Record<string, unknown>;
+  const inputTokens = toFiniteNonNegative(u.inputTokens ?? u.input_tokens);
+  const outputTokens = toFiniteNonNegative(u.outputTokens ?? u.output_tokens);
+  const cachedReadTokens = toFiniteNonNegative(
+    u.cachedReadTokens ?? u.cache_read_tokens,
+  );
+  const cachedWriteTokens = toFiniteNonNegative(
+    u.cachedWriteTokens ?? u.cache_write_tokens,
+  );
+  const thoughtTokens = toFiniteNonNegative(
+    u.thoughtTokens ?? u.thinking_tokens,
+  );
+  const totalTokens = toFiniteNonNegative(u.totalTokens ?? u.total_tokens);
+  if (
+    inputTokens === 0 &&
+    outputTokens === 0 &&
+    cachedReadTokens === 0 &&
+    totalTokens === 0
+  ) {
+    return null;
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    cachedReadTokens,
+    cachedWriteTokens,
+    thoughtTokens,
+    totalTokens,
+  };
 }
 
 const activeConversations = new Map<string, ManagedAcpConversation>();
@@ -293,6 +371,12 @@ async function getOrCreateConversation(
     const { currentModel, availableModels } = extractModelConfigFromSession(
       session.newSessionResponse,
     );
+    const tierInfo = extractTierFromSessionMeta(
+      session.newSessionResponse._meta,
+    );
+    if (tierInfo) {
+      void recordAccountTier(tierInfo.name, tierInfo.id).catch(() => {});
+    }
 
     const managed: ManagedAcpConversation = {
       agentId,
@@ -306,6 +390,9 @@ async function getOrCreateConversation(
       permissionMode,
       currentModel,
       availableModels,
+      tierName: tierInfo?.name,
+      contextUsed: 0,
+      contextSize: 1_048_576,
     };
 
     // 每次新建 ACP 会话时强制显式下发一次 model 配置，彻底规避 agy acp 偶发 "plan model not specified"
@@ -394,6 +481,7 @@ export async function runAcpPromptStream(
     pinnedCount: pinnedMemories.length,
     currentModel: managed.currentModel,
     availableModels: managed.availableModels,
+    tierName: managed.tierName,
   });
 
   // 首次对话自动前置注入 Pinned 永久记忆 + 重启后历史会话摘要（跨会话、跨重启无缝衔接）
@@ -449,6 +537,10 @@ export async function runAcpPromptStream(
     promptBlocks.push({ type: "text", text: textPayload });
   }
 
+  const promptStartedAt = Date.now();
+  let firstTokenAt: number | null = null;
+  let stopResponsePayload: unknown = null;
+
   const promptPromise = managed.session.prompt(promptBlocks).catch((err) => {
     const message = err instanceof Error ? err.message : String(err);
     emit({
@@ -474,17 +566,118 @@ export async function runAcpPromptStream(
       }
 
       if (next.kind === "stop") {
+        stopResponsePayload = next.response;
+        const rawUsage = extractUsageFromPromptResponse(stopResponsePayload);
+        if (rawUsage) {
+          const finishedAt = Date.now();
+          const durationMs = Math.max(1, finishedAt - promptStartedAt);
+          const ttftMs = firstTokenAt
+            ? Math.max(1, firstTokenAt - promptStartedAt)
+            : null;
+          const genMs = firstTokenAt
+            ? Math.max(200, finishedAt - firstTokenAt)
+            : durationMs;
+
+          // 兼容两种协议语义：inputTokens 包含缓存 vs inputTokens 仅为新增未命中输入
+          const diffInclusive = Math.abs(
+            rawUsage.inputTokens + rawUsage.outputTokens - rawUsage.totalTokens,
+          );
+          const diffExclusive = Math.abs(
+            rawUsage.inputTokens +
+              rawUsage.cachedReadTokens +
+              rawUsage.outputTokens -
+              rawUsage.totalTokens,
+          );
+          const inputIncludesCached =
+            rawUsage.cachedReadTokens > 0 &&
+            rawUsage.cachedReadTokens <= rawUsage.inputTokens &&
+            diffInclusive <= diffExclusive;
+          const netInputTokens = inputIncludesCached
+            ? Math.max(0, rawUsage.inputTokens - rawUsage.cachedReadTokens)
+            : rawUsage.inputTokens;
+          const totalTokens =
+            rawUsage.totalTokens > 0
+              ? rawUsage.totalTokens
+              : netInputTokens +
+                rawUsage.cachedReadTokens +
+                rawUsage.outputTokens;
+          const tokensPerSec =
+            rawUsage.outputTokens > 0
+              ? Number((rawUsage.outputTokens / (genMs / 1000)).toFixed(1))
+              : null;
+
+          const matchedModel = managed.availableModels.find(
+            (m) => m.value === managed.currentModel,
+          );
+          const modelId = managed.currentModel || req.modelId || "unknown";
+          const modelName = matchedModel?.name || modelId;
+          const { estimatedCostUsd, estimatedSavedUsd } = estimateTurnCostUsd(
+            modelId,
+            modelName,
+            netInputTokens,
+            rawUsage.outputTokens,
+            rawUsage.cachedReadTokens,
+          );
+
+          const contextUsed =
+            managed.contextUsed > 0 ? managed.contextUsed : totalTokens;
+          const contextSize =
+            managed.contextSize > 0 ? managed.contextSize : 1_048_576;
+
+          const turnRecord: UsageTurnRecord = {
+            id: `turn_${finishedAt}_${Math.random().toString(36).slice(2, 7)}`,
+            timestamp: new Date(finishedAt).toISOString(),
+            conversationId: req.conversationId,
+            threadTitle: req.prompt.trim().slice(0, 28) || "截图分析对话",
+            projectId: project.id,
+            projectName: project.name,
+            agentId: managed.agentId,
+            modelId,
+            modelName,
+            inputTokens: netInputTokens,
+            outputTokens: rawUsage.outputTokens,
+            cachedReadTokens: rawUsage.cachedReadTokens,
+            cachedWriteTokens: rawUsage.cachedWriteTokens,
+            thoughtTokens: rawUsage.thoughtTokens,
+            totalTokens,
+            contextUsed,
+            contextSize,
+            ttftMs,
+            durationMs,
+            tokensPerSec,
+            estimatedCostUsd,
+            estimatedSavedUsd,
+          };
+
+          await recordUsageTurn(turnRecord).catch(() => {});
+          emit({
+            type: "usage",
+            contextUsed,
+            contextSize,
+            turn: turnRecord,
+          });
+        }
         emit({ type: "done", stopReason: next.stopReason });
         break;
       }
 
       const update = next.update;
-      if (update.sessionUpdate === "agent_message_chunk") {
+      if (update.sessionUpdate === "usage_update") {
+        managed.contextUsed = update.used;
+        managed.contextSize = update.size > 0 ? update.size : managed.contextSize;
+        emit({
+          type: "usage",
+          contextUsed: managed.contextUsed,
+          contextSize: managed.contextSize,
+        });
+      } else if (update.sessionUpdate === "agent_message_chunk") {
         if (update.content.type === "text" && update.content.text) {
+          if (firstTokenAt === null) firstTokenAt = Date.now();
           emit({ type: "text", text: update.content.text });
         }
       } else if (update.sessionUpdate === "agent_thought_chunk") {
         if (update.content.type === "text" && update.content.text) {
+          if (firstTokenAt === null) firstTokenAt = Date.now();
           emit({ type: "thought", text: update.content.text });
         }
       } else if (

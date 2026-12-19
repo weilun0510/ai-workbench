@@ -39,6 +39,7 @@ import { BrowserWorkspace } from "./components/BrowserWorkspace";
 import { CanvasWorkspace } from "./components/CanvasWorkspace";
 import { GitPanel } from "./components/GitPanel";
 import { PluginsManager } from "./components/PluginsManager";
+import { UsageMonitor } from "./components/UsageMonitor";
 import { isTauriRuntime } from "./lib/browser-client";
 
 type MainMode = "chat" | "customize";
@@ -104,6 +105,10 @@ export function App() {
   const [rightTab, setRightTab] = useState<RightTab>("notes");
   const [rightWidthPct, setRightWidthPct] = useState(50);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [usageDetailsOpen, setUsageDetailsOpen] = useState(false);
+  const [liveContextByThread, setLiveContextByThread] = useState<
+    Record<string, { used: number; size: number }>
+  >({});
 
   // 多项目与每项目独立会话线程状态
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
@@ -710,6 +715,17 @@ export function App() {
                     ];
               return { ...m, tools: nextTools };
             });
+          } else if (ev.type === "usage") {
+            setLiveContextByThread((prev) => ({
+              ...prev,
+              [targetThreadId]: {
+                used: ev.contextUsed,
+                size: ev.contextSize,
+              },
+            }));
+            if (ev.turn) {
+              queryClient.invalidateQueries({ queryKey: ["usage-dashboard"] });
+            }
           } else if (ev.type === "error") {
             applyAssistantPatch((m) => ({
               ...m,
@@ -753,6 +769,7 @@ export function App() {
       queryClient.invalidateQueries({ queryKey: ["canvas"] });
       queryClient.invalidateQueries({ queryKey: ["backup-status"] });
       queryClient.invalidateQueries({ queryKey: ["health"] });
+      queryClient.invalidateQueries({ queryKey: ["usage-dashboard"] });
     }
   };
 
@@ -1049,6 +1066,14 @@ export function App() {
                 {healthQuery.data?.pinnedMemoryCount ?? 0} 条
               </span>
             </div>
+            <UsageMonitor
+              dark={dark}
+              conversationId={activeThreadId}
+              isStreaming={isStreamingChat}
+              liveContext={liveContextByThread[activeThreadId] ?? null}
+              detailsOpen={usageDetailsOpen}
+              onDetailsOpenChange={setUsageDetailsOpen}
+            />
             <button
               type="button"
               onClick={() => {
@@ -1708,7 +1733,7 @@ export function App() {
 
         <BrowserWorkspace
           dark={dark}
-          visible={rightTab === "browser"}
+          visible={rightTab === "browser" && !usageDetailsOpen}
           isDraggingSplit={isDraggingSplit}
         />
 

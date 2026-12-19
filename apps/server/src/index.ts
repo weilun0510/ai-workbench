@@ -71,6 +71,7 @@ import {
   listPersistedThreads,
   savePersistedThread,
 } from "./thread-store.js";
+import { fetchAccountQuota, getUsageDashboard } from "./usage-store.js";
 import { WORKSPACE_ID, WORKSPACE_NAME } from "./workspace.js";
 
 const app = new Hono();
@@ -109,6 +110,22 @@ app.get("/api/agents", (c) => {
 
 app.get("/api/acp/models", (c) => {
   return c.json(getCachedAcpModels());
+});
+
+app.get("/api/usage/quota", async (c) => {
+  const force = c.req.query("refresh") === "1";
+  const quota = await fetchAccountQuota(force);
+  return c.json(quota);
+});
+
+app.get("/api/usage/dashboard", async (c) => {
+  const conversationId = c.req.query("conversationId") || undefined;
+  const forceRefreshQuota = c.req.query("refresh") === "1";
+  const dashboard = await getUsageDashboard({
+    conversationId,
+    forceRefreshQuota,
+  });
+  return c.json(dashboard);
 });
 
 app.get("/api/mcp/servers", (c) => {

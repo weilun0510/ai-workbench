@@ -1,4 +1,5 @@
 import type {
+  AccountQuotaSnapshot,
   AcpAgentStatus,
   AcpModelOption,
   AddProjectInput,
@@ -31,6 +32,7 @@ import type {
   TerminalScriptsDiscovery,
   TerminalSession,
   UpdatePluginInput,
+  UsageDashboardResponse,
 } from "@workbench/contracts";
 
 const API_BASE = "http://127.0.0.1:4310/api";
@@ -51,6 +53,19 @@ export const workbenchApi = {
   getHealth: () => fetchJson<HealthResponse>("/health"),
   getAgents: () => fetchJson<AcpAgentStatus[]>("/agents"),
   getAcpModels: () => fetchJson<AcpModelOption[]>("/acp/models"),
+  getUsageQuota: (refresh = false) =>
+    fetchJson<AccountQuotaSnapshot>(
+      refresh ? "/usage/quota?refresh=1" : "/usage/quota",
+    ),
+  getUsageDashboard: (conversationId?: string, refresh = false) => {
+    const params = new URLSearchParams();
+    if (conversationId) params.set("conversationId", conversationId);
+    if (refresh) params.set("refresh", "1");
+    const qs = params.toString();
+    return fetchJson<UsageDashboardResponse>(
+      qs ? `/usage/dashboard?${qs}` : "/usage/dashboard",
+    );
+  },
   getMcpServers: () => fetchJson<BuiltInMcpServerInfo[]>("/mcp/servers"),
   getPlugins: () => fetchJson<ExternalPlugin[]>("/plugins"),
   createPlugin: (input: CreatePluginInput) =>

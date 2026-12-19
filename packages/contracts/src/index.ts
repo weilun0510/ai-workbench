@@ -172,10 +172,17 @@ export type ChatRunEvent =
       pinnedCount: number;
       currentModel?: string;
       availableModels?: AcpModelOption[];
+      tierName?: string;
     }
   | { type: "thought"; text: string }
   | { type: "text"; text: string }
   | { type: "tool"; toolCallId: string; title: string; status: string }
+  | {
+      type: "usage";
+      contextUsed: number;
+      contextSize: number;
+      turn?: UsageTurnRecord;
+    }
   | { type: "done"; stopReason: string }
   | {
       type: "error";
@@ -389,6 +396,150 @@ export const BackupSyncResultSchema = z.object({
   message: z.string(),
 });
 export type BackupSyncResult = z.infer<typeof BackupSyncResultSchema>;
+
+/**
+ * 6.7 用量限额与本地遥测契约 (官方 agy usage + ACP usage_update / PromptResponse.usage)
+ */
+export const UsageQuotaBucketSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  window: z.string(),
+  remainingFraction: z.number(),
+  resetTime: z.string().nullable(),
+  description: z.string().optional(),
+});
+export type UsageQuotaBucket = z.infer<typeof UsageQuotaBucketSchema>;
+
+export const UsageQuotaGroupSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  buckets: z.array(UsageQuotaBucketSchema),
+});
+export type UsageQuotaGroup = z.infer<typeof UsageQuotaGroupSchema>;
+
+export const AccountQuotaSnapshotSchema = z.object({
+  provider: z.string(),
+  tierName: z.string(),
+  tierId: z.string().nullable(),
+  fetchedAt: z.string(),
+  error: z.string().nullable(),
+  groups: z.array(UsageQuotaGroupSchema),
+});
+export type AccountQuotaSnapshot = z.infer<typeof AccountQuotaSnapshotSchema>;
+
+export const UsageTurnRecordSchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  conversationId: z.string(),
+  threadTitle: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+  agentId: z.string(),
+  modelId: z.string(),
+  modelName: z.string(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cachedReadTokens: z.number(),
+  cachedWriteTokens: z.number(),
+  thoughtTokens: z.number(),
+  totalTokens: z.number(),
+  contextUsed: z.number(),
+  contextSize: z.number(),
+  ttftMs: z.number().nullable(),
+  durationMs: z.number(),
+  tokensPerSec: z.number().nullable(),
+  estimatedCostUsd: z.number(),
+  estimatedSavedUsd: z.number(),
+});
+export type UsageTurnRecord = z.infer<typeof UsageTurnRecordSchema>;
+
+export const UsageAggregateBucketSchema = z.object({
+  turns: z.number(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cachedReadTokens: z.number(),
+  thoughtTokens: z.number(),
+  totalTokens: z.number(),
+  cacheHitRate: z.number(),
+  estimatedCostUsd: z.number(),
+  estimatedSavedUsd: z.number(),
+});
+export type UsageAggregateBucket = z.infer<typeof UsageAggregateBucketSchema>;
+
+export const UsageModelBreakdownItemSchema = z.object({
+  modelId: z.string(),
+  modelName: z.string(),
+  turns: z.number(),
+  totalTokens: z.number(),
+  cachedReadTokens: z.number(),
+  cacheHitRate: z.number(),
+  estimatedCostUsd: z.number(),
+  share: z.number(),
+});
+export type UsageModelBreakdownItem = z.infer<
+  typeof UsageModelBreakdownItemSchema
+>;
+
+export const UsageDailySeriesItemSchema = z.object({
+  date: z.string(),
+  label: z.string(),
+  turns: z.number(),
+  totalTokens: z.number(),
+  estimatedCostUsd: z.number(),
+});
+export type UsageDailySeriesItem = z.infer<typeof UsageDailySeriesItemSchema>;
+
+export const SessionUsageSummarySchema = z.object({
+  conversationId: z.string(),
+  threadTitle: z.string(),
+  projectName: z.string(),
+  modelName: z.string(),
+  stats: UsageAggregateBucketSchema,
+  contextUsed: z.number(),
+  contextSize: z.number(),
+  peakContextUsed: z.number(),
+  lastTurn: UsageTurnRecordSchema.nullable(),
+  mostExpensiveTurnUsd: z.number(),
+  recentTurns: z.array(UsageTurnRecordSchema),
+});
+export type SessionUsageSummary = z.infer<typeof SessionUsageSummarySchema>;
+
+export const UsageSpeedSparklinePointSchema = z.object({
+  timestamp: z.string(),
+  tokPerSec: z.number(),
+  ttftMs: z.number().nullable(),
+});
+export type UsageSpeedSparklinePoint = z.infer<
+  typeof UsageSpeedSparklinePointSchema
+>;
+
+export const UsageDashboardResponseSchema = z.object({
+  quota: AccountQuotaSnapshotSchema,
+  activeSession: SessionUsageSummarySchema.nullable(),
+  speed: z.object({
+    currentTokPerSec: z.number().nullable(),
+    avgTtftMs: z.number().nullable(),
+    lastModelName: z.string().nullable(),
+    lastTurnAt: z.string().nullable(),
+    sparkline: z.array(UsageSpeedSparklinePointSchema),
+  }),
+  periods: z.object({
+    today: UsageAggregateBucketSchema,
+    week: UsageAggregateBucketSchema,
+    month: UsageAggregateBucketSchema,
+  }),
+  dailySeries: z.array(UsageDailySeriesItemSchema),
+  modelBreakdownByPeriod: z.object({
+    today: z.array(UsageModelBreakdownItemSchema),
+    week: z.array(UsageModelBreakdownItemSchema),
+    month: z.array(UsageModelBreakdownItemSchema),
+  }),
+  totalRecordedTurns: z.number(),
+});
+export type UsageDashboardResponse = z.infer<
+  typeof UsageDashboardResponseSchema
+>;
 
 /**
  * 7. Server 健康与受控工作区状态契约
