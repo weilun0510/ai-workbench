@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   UsageAggregateBucket,
+  UsageDailySeriesItem,
   UsageDashboardResponse,
   UsageModelBreakdownItem,
   UsageQuotaBucket,
@@ -8,11 +9,12 @@ import type {
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
+  AlignLeft,
   ChevronDown,
   ChevronRight,
   Gauge,
   RefreshCw,
+  Settings,
   Sparkles,
   X,
 } from "lucide-react";
@@ -20,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { workbenchApi } from "../api";
 
 type PeriodKey = "month" | "week" | "today";
+type PopoverTab = "overview" | "antigravity" | "cache";
 
 interface UsageMonitorProps {
   dark: boolean;
@@ -59,10 +62,26 @@ function formatPct(fraction: number, digits = 1): string {
   return `${(clamped * 100).toFixed(digits)}%`;
 }
 
+function formatQuotaPct(fraction: number): string {
+  const pct = Math.max(0, Math.min(100, fraction * 100));
+  if (pct >= 99.95) return "100%";
+  if (pct <= 0.05) return "0%";
+  const rounded1 = Math.round(pct * 10) / 10;
+  return Number.isInteger(rounded1) ? `${rounded1}%` : `${rounded1.toFixed(1)}%`;
+}
+
+function formatClockTime(iso: string | null | undefined): string {
+  if (!iso) return "--:--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 function formatCountdown(resetTime: string | null, compact = false): string {
   if (!resetTime) return "";
   const diffMs = new Date(resetTime).getTime() - Date.now();
-  if (!Number.isFinite(diffMs) || diffMs <= 0) return compact ? "即将刷新" : "即将重置";
+  if (!Number.isFinite(diffMs) || diffMs <= 0)
+    return compact ? "即将刷新" : "即将重置";
   const totalMinutes = Math.floor(diffMs / 60_000);
   const days = Math.floor(totalMinutes / (60 * 24));
   const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
@@ -79,7 +98,10 @@ function formatCountdown(resetTime: string | null, compact = false): string {
 
 function formatRelativeTime(iso: string | null): string {
   if (!iso) return "尚未记录";
-  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  const diffSec = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(iso).getTime()) / 1000),
+  );
   if (diffSec < 15) return "刚刚";
   if (diffSec < 60) return `${diffSec}s 前`;
   const min = Math.floor(diffSec / 60);
@@ -90,7 +112,7 @@ function formatRelativeTime(iso: string | null): string {
 }
 
 /**
- * 计算周期内“按匀速消耗应剩余的配速基准线（0..1）”，用于对齐图二/图三的安全线刻度
+ * 计算周期内“按匀速消耗应剩余的配速基准线（0..1）”
  */
 function computeRemainingPacingMark(bucket: UsageQuotaBucket): number | null {
   if (!bucket.resetTime) return null;
@@ -102,22 +124,64 @@ function computeRemainingPacingMark(bucket: UsageQuotaBucket): number | null {
         : null;
   if (!windowMs) return null;
   const remainingMs = new Date(bucket.resetTime).getTime() - Date.now();
-  if (!Number.isFinite(remainingMs) || remainingMs <= 0 || remainingMs >= windowMs) {
+  if (
+    !Number.isFinite(remainingMs) ||
+    remainingMs <= 0 ||
+    remainingMs >= windowMs
+  ) {
     return null;
   }
   return Math.max(0.03, Math.min(0.97, remainingMs / windowMs));
 }
 
 function getQuotaBarColor(remainingFraction: number): string {
-  if (remainingFraction <= 0.15) return "bg-red-500";
-  if (remainingFraction <= 0.35) return "bg-amber-500";
-  return "bg-emerald-500";
+  if (remainingFraction <= 0.15) return "bg-rose-500";
+  if (remainingFraction <= 0.35) return "bg-amber-400";
+  return "bg-emerald-400";
 }
 
-function getQuotaTextColor(remainingFraction: number): string {
-  if (remainingFraction <= 0.15) return "text-red-500";
-  if (remainingFraction <= 0.35) return "text-amber-500";
-  return "text-emerald-500";
+function getQuotaTextColor(remainingFraction: number, dark: boolean): string {
+  if (remainingFraction <= 0.15) return "text-rose-400";
+  if (remainingFraction <= 0.35) return "text-amber-400";
+  return dark ? "text-emerald-400" : "text-emerald-600";
+}
+
+function AntigravityGlyph({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ag-arch-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#3b82f6" />
+          <stop offset="50%" stopColor="#6366f1" />
+          <stop offset="100%" stopColor="#ec4899" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M5.2 19.2c1.8-4.7 3.8-11.2 6.8-14.2 3 3 5 9.5 6.8 14.2-2.2-1.4-4.2-4.6-6.8-4.6s-4.6 3.2-6.8 4.6Z"
+        fill="url(#ag-arch-grad)"
+      />
+    </svg>
+  );
+}
+
+function ProviderBadge({
+  dark,
+  size = "md",
+}: {
+  dark: boolean;
+  size?: "sm" | "md";
+}) {
+  const cls =
+    size === "sm" ? "h-4 w-4 rounded-[4px]" : "h-5 w-5 rounded-[6px]";
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center ${cls} ${
+        dark ? "bg-white shadow-sm" : "border border-zinc-200 bg-white shadow-sm"
+      }`}
+    >
+      <AntigravityGlyph className={size === "sm" ? "h-3 w-3" : "h-3.5 w-3.5"} />
+    </span>
+  );
 }
 
 function SpeedSparkline({
@@ -195,6 +259,260 @@ function SpeedSparkline({
   );
 }
 
+/**
+ * 30 天本机用量柱状图（对齐 qianyu 新版 UI：空天为细横线，有量天为圆角竖柱）
+ */
+function LocalUsageBars({
+  series,
+  dark,
+}: {
+  series: UsageDailySeriesItem[];
+  dark: boolean;
+}) {
+  const padded = useMemo(() => {
+    if (series.length >= 30) return series.slice(-30);
+    const missing = 30 - series.length;
+    const filler: UsageDailySeriesItem[] = Array.from(
+      { length: missing },
+      (_, idx) => ({
+        date: `empty_${idx}`,
+        label: "",
+        turns: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+      }),
+    );
+    return [...filler, ...series];
+  }, [series]);
+
+  const maxTokens = useMemo(() => {
+    let m = 0;
+    for (const d of padded) {
+      if (d.totalTokens > m) m = d.totalTokens;
+    }
+    return m;
+  }, [padded]);
+
+  const lastActiveIdx = useMemo(() => {
+    for (let i = padded.length - 1; i >= 0; i -= 1) {
+      if ((padded[i]?.totalTokens ?? 0) > 0) return i;
+    }
+    return -1;
+  }, [padded]);
+
+  return (
+    <div className="flex h-11 flex-1 items-end justify-between gap-[3px] px-1">
+      {padded.map((day, idx) => {
+        const hasData = day.totalTokens > 0 && maxTokens > 0;
+        const heightPct = hasData
+          ? Math.max(18, Math.round((day.totalTokens / maxTokens) * 100))
+          : 0;
+        const isPeak = hasData && day.totalTokens === maxTokens;
+        const isLatestActive = idx === lastActiveIdx;
+
+        return (
+          <div
+            key={day.date}
+            className="flex h-full flex-1 items-end justify-center"
+            title={
+              day.label
+                ? `${day.date}: ${day.turns} 次 · ${formatTokens(day.totalTokens)} tokens`
+                : undefined
+            }
+          >
+            {hasData ? (
+              <div
+                className={`w-full max-w-[4.5px] rounded-full transition-all ${
+                  isPeak || isLatestActive
+                    ? dark
+                      ? "bg-zinc-100"
+                      : "bg-zinc-900"
+                    : dark
+                      ? "bg-zinc-500/80"
+                      : "bg-zinc-400"
+                }`}
+                style={{ height: `${heightPct}%` }}
+              />
+            ) : (
+              <div
+                className={`h-[2.5px] w-full max-w-[4.5px] rounded-full ${
+                  dark ? "bg-white/15" : "bg-zinc-300/80"
+                }`}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * GitHub 风格 Token 活动热力图（对齐 qianyu 新版 UI）
+ */
+function TokenActivityHeatmap({
+  data,
+  dark,
+}: {
+  data: UsageDailySeriesItem[];
+  dark: boolean;
+}) {
+  const [hovered, setHovered] = useState<UsageDailySeriesItem | null>(null);
+
+  const { columns, maxVal, monthLabels } = useMemo(() => {
+    const items = data.length > 0 ? data : [];
+    const cols: Array<Array<UsageDailySeriesItem | null>> = [];
+    for (let i = 0; i < items.length; i += 7) {
+      const slice: Array<UsageDailySeriesItem | null> = items.slice(i, i + 7);
+      while (slice.length < 7) slice.push(null);
+      cols.push(slice);
+    }
+
+    let max = 0;
+    for (const d of items) {
+      if (d.totalTokens > max) max = d.totalTokens;
+    }
+
+    // 计算每一列底部对应的月份标签，确保清晰不重叠
+    const labels: Array<{ colIdx: number; label: string }> = [];
+    let lastMonth = -1;
+    cols.forEach((col, colIdx) => {
+      const firstValid = col.find((c): c is UsageDailySeriesItem => Boolean(c));
+      if (!firstValid) return;
+      const dt = new Date(`${firstValid.date}T00:00:00`);
+      if (Number.isNaN(dt.getTime())) return;
+      const m = dt.getMonth() + 1;
+      if (m !== lastMonth) {
+        // 避免首列和次列太挤
+        const prev = labels[labels.length - 1];
+        if (!prev || colIdx - prev.colIdx >= 3) {
+          labels.push({ colIdx, label: `${m}月` });
+          lastMonth = m;
+        }
+      }
+    });
+
+    return { columns: cols, maxVal: max, monthLabels: labels };
+  }, [data]);
+
+  const getCellLevel = (tokens: number): 0 | 1 | 2 | 3 | 4 => {
+    if (tokens <= 0 || maxVal <= 0) return 0;
+    const ratio = tokens / maxVal;
+    if (ratio >= 0.78) return 4;
+    if (ratio >= 0.5) return 3;
+    if (ratio >= 0.24) return 2;
+    return 1;
+  };
+
+  const levelClasses = dark
+    ? [
+        "bg-white/[0.06]",
+        "bg-zinc-500/45",
+        "bg-zinc-400/70",
+        "bg-zinc-200/85",
+        "bg-zinc-50",
+      ]
+    : [
+        "bg-zinc-200/75",
+        "bg-emerald-200",
+        "bg-emerald-400",
+        "bg-emerald-500",
+        "bg-emerald-700",
+      ];
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold">Token 活动</span>
+          {hovered && (
+            <span
+              className={`font-mono text-[10px] ${
+                dark ? "text-zinc-300" : "text-zinc-600"
+              }`}
+            >
+              {hovered.date.slice(5)} · {formatTokens(hovered.totalTokens)}
+            </span>
+          )}
+        </div>
+        <div
+          className={`flex items-center gap-1 text-[10px] ${
+            dark ? "text-zinc-400" : "text-zinc-500"
+          }`}
+        >
+          <span>少</span>
+          {levelClasses.map((cls, idx) => (
+            <span
+              key={idx}
+              className={`h-[9px] w-[9px] rounded-[2px] ${cls}`}
+            />
+          ))}
+          <span>多</span>
+        </div>
+      </div>
+
+      {columns.length > 0 ? (
+        <div className="space-y-1.5">
+          <div className="flex justify-between gap-[2.5px]">
+            {columns.map((col, colIdx) => (
+              <div key={colIdx} className="flex flex-1 flex-col gap-[2.5px]">
+                {col.map((cell, rowIdx) => {
+                  if (!cell) {
+                    return (
+                      <div
+                        key={`pad_${colIdx}_${rowIdx}`}
+                        className="aspect-square w-full rounded-[2px] bg-transparent"
+                      />
+                    );
+                  }
+                  const lvl = getCellLevel(cell.totalTokens);
+                  return (
+                    <button
+                      key={cell.date}
+                      type="button"
+                      onMouseEnter={() => setHovered(cell)}
+                      onMouseLeave={() => setHovered(null)}
+                      title={`${cell.date}: ${cell.turns} 次 · ${formatTokens(cell.totalTokens)} tokens · ${formatUsd(cell.estimatedCostUsd)}`}
+                      className={`aspect-square w-full rounded-[2px] transition-transform hover:scale-125 ${levelClasses[lvl]}`}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {/* 月份标签 */}
+          <div className="relative h-3.5 w-full">
+            {monthLabels.map((m) => (
+              <span
+                key={`${m.colIdx}_${m.label}`}
+                className={`absolute top-0 text-[10px] whitespace-nowrap ${
+                  dark ? "text-zinc-400" : "text-zinc-500"
+                }`}
+                style={{
+                  left: `${(m.colIdx / Math.max(1, columns.length)) * 100}%`,
+                }}
+              >
+                {m.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div
+          className={`rounded-lg border border-dashed py-4 text-center text-[11px] ${
+            dark
+              ? "border-zinc-700 text-zinc-500"
+              : "border-zinc-200 text-zinc-400"
+          }`}
+        >
+          发送首条对话后自动点亮活动热力图
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UsageMonitor({
   dark,
   conversationId,
@@ -204,6 +522,7 @@ export function UsageMonitor({
   onDetailsOpenChange,
 }: UsageMonitorProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<PopoverTab>("overview");
   const [refreshing, setRefreshing] = useState(false);
   const [period, setPeriod] = useState<PeriodKey>("today");
   const [showTurnsDetail, setShowTurnsDetail] = useState(false);
@@ -263,9 +582,44 @@ export function UsageMonitor({
   const data: UsageDashboardResponse | undefined = dashboardQuery.data;
   const quota = data?.quota;
   const session = data?.activeSession ?? null;
-  const gemini5h = quota?.groups
-    .find((g) => g.label === "Gemini")
-    ?.buckets.find((b) => b.window === "5h");
+
+  const geminiGroup = quota?.groups.find((g) => g.label === "Gemini");
+  const thirdPartyGroup = quota?.groups.find((g) => g.label !== "Gemini");
+  const gemini5h = geminiGroup?.buckets.find((b) => b.window === "5h");
+
+  // 对齐 qianyu 新版 UI 行名称：Google 模型 / 其他模型
+  const overviewRows = useMemo(() => {
+    const rows: Array<{
+      id: string;
+      label: string;
+      bucket5h: UsageQuotaBucket | null;
+      bucket7d: UsageQuotaBucket | null;
+    }> = [];
+    if (geminiGroup) {
+      rows.push({
+        id: "google",
+        label: "Google 模型",
+        bucket5h: geminiGroup.buckets.find((b) => b.window === "5h") ?? null,
+        bucket7d:
+          geminiGroup.buckets.find(
+            (b) => b.window === "weekly" || b.window === "7d",
+          ) ?? null,
+      });
+    }
+    if (thirdPartyGroup) {
+      rows.push({
+        id: "other",
+        label: "其他模型",
+        bucket5h:
+          thirdPartyGroup.buckets.find((b) => b.window === "5h") ?? null,
+        bucket7d:
+          thirdPartyGroup.buckets.find(
+            (b) => b.window === "weekly" || b.window === "7d",
+          ) ?? null,
+      });
+    }
+    return rows;
+  }, [geminiGroup, thirdPartyGroup]);
 
   const effectiveContextUsed =
     liveContext && liveContext.used > 0
@@ -303,10 +657,15 @@ export function UsageMonitor({
   }, [data, period]);
 
   const dailySeries = data?.dailySeries ?? [];
+  const last30dTokens = data?.periods.month.totalTokens ?? 0;
+  const last24hTokens =
+    data?.last24hTokens ?? data?.periods.today.totalTokens ?? 0;
+
   const maxDailyValue = useMemo(() => {
     let m = 0;
     for (const item of dailySeries) {
-      const v = item.estimatedCostUsd > 0 ? item.estimatedCostUsd : item.totalTokens;
+      const v =
+        item.estimatedCostUsd > 0 ? item.estimatedCostUsd : item.totalTokens;
       if (v > m) m = v;
     }
     return m || 1;
@@ -314,26 +673,34 @@ export function UsageMonitor({
 
   const palette = dark
     ? {
-        popover: "bg-zinc-900 border-zinc-800 text-zinc-100 shadow-2xl",
+        popover:
+          "bg-[#2c2d31]/95 border-white/10 text-zinc-100 shadow-2xl backdrop-blur-xl",
+        tabShell: "bg-black/20 border-white/[0.08]",
+        tabActive: "bg-white/[0.14] text-zinc-50 border border-white/15 shadow-sm",
+        tabIdle: "text-zinc-400 hover:text-zinc-200 border border-transparent",
         drawer: "bg-zinc-950 border-zinc-800 text-zinc-100",
-        card: "bg-zinc-900/90 border-zinc-800",
-        subtleCard: "bg-zinc-900/60 border-zinc-800/80",
+        card: "bg-white/[0.04] border-white/[0.08]",
+        subtleCard: "bg-black/20 border-white/[0.06]",
         muted: "text-zinc-400",
         faint: "text-zinc-500",
-        track: "bg-zinc-800",
-        divider: "border-zinc-800",
-        hover: "hover:bg-zinc-800/80",
+        track: "bg-white/10",
+        divider: "border-white/[0.08]",
+        hover: "hover:bg-white/[0.08]",
         pill: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
       }
     : {
-        popover: "bg-white border-zinc-200 text-zinc-900 shadow-xl",
+        popover:
+          "bg-white/95 border-zinc-200/90 text-zinc-900 shadow-2xl backdrop-blur-xl",
+        tabShell: "bg-zinc-100 border-zinc-200/80",
+        tabActive: "bg-white text-zinc-900 border border-zinc-200 shadow-sm",
+        tabIdle: "text-zinc-500 hover:text-zinc-800 border border-transparent",
         drawer: "bg-white border-zinc-200 text-zinc-900",
         card: "bg-zinc-50/90 border-zinc-200/80",
         subtleCard: "bg-zinc-100/70 border-zinc-200/70",
         muted: "text-zinc-500",
         faint: "text-zinc-400",
-        track: "bg-zinc-200",
-        divider: "border-zinc-200",
+        track: "bg-zinc-200/85",
+        divider: "border-zinc-200/80",
         hover: "hover:bg-zinc-100",
         pill: "bg-indigo-50 text-indigo-600 border-indigo-200",
       };
@@ -341,7 +708,6 @@ export function UsageMonitor({
   const visibleModels = showAllModels ? periodModels : periodModels.slice(0, 3);
   const hiddenModelCount = Math.max(0, periodModels.length - 3);
 
-  // 上下文组成拆解（参考图二：历史缓存 / 新增输入 / 思考过程 / 模型回复）
   const lastTurn = session?.lastTurn ?? null;
   const ctxCached = lastTurn?.cachedReadTokens ?? 0;
   const ctxNewInput = lastTurn?.inputTokens ?? 0;
@@ -354,25 +720,25 @@ export function UsageMonitor({
 
   return (
     <div ref={popoverRef} className="relative">
-      {/* 左下角入口按钮（点击弹出图三风格的轻量用量浮窗） */}
+      {/* 左下角触发按钮 */}
       <button
         type="button"
         onClick={() => setPopoverOpen((v) => !v)}
         className={`mt-2 flex w-full items-center justify-between rounded-md border px-2 py-1 text-[11px] transition ${
           dark
-            ? "border-zinc-800 bg-zinc-950/70 hover:border-indigo-500/50"
-            : "border-zinc-200 bg-white hover:border-indigo-400/70"
+            ? "border-zinc-800 bg-zinc-950/70 hover:border-emerald-500/50"
+            : "border-zinc-200 bg-white hover:border-emerald-400/70"
         }`}
-        title="查看官方额度、缓存命中率与上下文遥测"
+        title="查看订阅套餐剩余、本机用量与 Token 活动"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Gauge className="h-3.5 w-3.5 text-indigo-500" />
+          <Gauge className="h-3.5 w-3.5 text-emerald-500" />
           <span>用量与缓存</span>
         </span>
         <span className="inline-flex items-center gap-1 font-mono text-[10px]">
           {gemini5h ? (
-            <span className={getQuotaTextColor(gemini5h.remainingFraction)}>
-              {Math.round(gemini5h.remainingFraction * 100)}%
+            <span className={getQuotaTextColor(gemini5h.remainingFraction, dark)}>
+              {formatQuotaPct(gemini5h.remainingFraction)}
             </span>
           ) : (
             <span className={palette.muted}>查看</span>
@@ -385,135 +751,400 @@ export function UsageMonitor({
         </span>
       </button>
 
-      {/* 第一层：对齐图三（qianyu 风格）的紧凑用量浮窗 */}
+      {/* 第一层：对齐 qianyu 新版 UI 的用量总览浮窗 */}
       {popoverOpen && (
         <div
-          className={`absolute bottom-full left-0 z-40 mb-2 w-[286px] rounded-2xl border p-3.5 ${palette.popover}`}
+          className={`fixed bottom-12 left-3 z-40 w-[412px] max-w-[calc(100vw-24px)] rounded-[20px] border p-4 ${palette.popover}`}
         >
-          <div className="mb-2.5 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-500" />
-              <span className="text-sm font-semibold">
-                {quota?.provider ?? "Antigravity"}
-              </span>
-              <span
-                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${palette.pill}`}
-              >
-                {quota?.tierName ?? "Pro"}
-              </span>
-            </div>
-            {isStreaming && (
-              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-500">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                运行中
-              </span>
-            )}
-          </div>
-
-          <div className={`space-y-2.5 rounded-xl border p-3 ${palette.card}`}>
-            {quota?.groups && quota.groups.length > 0 ? (
-              quota.groups.flatMap((group) =>
-                group.buckets.map((bucket) => {
-                  const pct = Math.round(bucket.remainingFraction * 100);
-                  const windowLabel =
-                    bucket.window === "5h"
-                      ? "5h"
-                      : bucket.window === "weekly"
-                        ? "7d"
-                        : bucket.window;
-                  const countdown = formatCountdown(bucket.resetTime, true);
-                  const pacingMark = computeRemainingPacingMark(bucket);
-
-                  return (
-                    <div
-                      key={bucket.id}
-                      className="grid grid-cols-[72px_50px_1fr_34px] items-center gap-2 text-xs"
-                    >
-                      <span className="truncate font-medium">
-                        {group.label} · {windowLabel}
-                      </span>
-                      <span
-                        className={`text-right font-mono text-[10px] ${palette.muted}`}
-                      >
-                        {countdown}
-                      </span>
-                      <div
-                        className={`relative h-1.5 w-full overflow-hidden rounded-full ${palette.track}`}
-                      >
-                        <div
-                          className={`h-full rounded-full transition-all ${getQuotaBarColor(bucket.remainingFraction)}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                        {pacingMark !== null && (
-                          <div
-                            className={`absolute top-0 bottom-0 w-[1.5px] ${
-                              dark ? "bg-zinc-200/80" : "bg-zinc-900/75"
-                            }`}
-                            style={{ left: `${pacingMark * 100}%` }}
-                            title={`当前时间基准剩余 ${Math.round(pacingMark * 100)}%`}
-                          />
-                        )}
-                      </div>
-                      <span
-                        className={`text-right font-mono text-xs font-semibold ${getQuotaTextColor(bucket.remainingFraction)}`}
-                      >
-                        {pct}%
-                      </span>
-                    </div>
-                  );
-                }),
-              )
-            ) : (
-              <div className={`py-2 text-center text-[11px] ${palette.muted}`}>
-                {quota?.error ?? (dashboardQuery.isLoading ? "正在读取官方额度..." : "暂无额度数据")}
-              </div>
-            )}
-          </div>
-
-          {/* 轻量遥测速览条：展示缓存命中率与当前上下文 */}
-          {session && session.stats.turns > 0 && (
-            <div
-              className={`mt-2.5 flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${palette.subtleCard}`}
-            >
-              <span className={palette.muted}>
-                缓存命中{" "}
-                <strong className="font-mono text-blue-500">
-                  {formatPct(session.stats.cacheHitRate, 1)}
-                </strong>
-              </span>
-              <span className={`font-mono ${palette.muted}`}>
-                上下文{" "}
-                <strong
-                  className={
-                    contextRatio >= 0.7 ? "text-amber-500" : undefined
-                  }
-                >
-                  {formatTokens(effectiveContextUsed)}
-                </strong>
-                /{formatWindowSize(effectiveContextSize)}
-              </span>
-            </div>
-          )}
-
-          {/* 底部操作栏：对齐图三的「用量详情」+ 刷新按钮 */}
+          {/* 顶部胶囊分段 Tab 栏 */}
           <div
-            className={`mt-3 flex items-center justify-between border-t pt-2.5 ${palette.divider}`}
+            className={`mb-4 grid grid-cols-3 gap-1 rounded-xl border p-1 ${palette.tabShell}`}
           >
             <button
               type="button"
-              onClick={() => {
-                setPopoverOpen(false);
-                onDetailsOpenChange(true);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition ${palette.hover}`}
+              onClick={() => setActiveTab("overview")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                activeTab === "overview" ? palette.tabActive : palette.tabIdle
+              }`}
             >
-              <BarChart3 className="h-3.5 w-3.5 text-indigo-500" />
-              <span>用量详情</span>
+              <AlignLeft className="h-3.5 w-3.5" />
+              <span>总览</span>
             </button>
-            <div className="flex items-center gap-1">
-              <span className={`text-[10px] ${palette.faint}`}>
-                {quota?.fetchedAt ? formatRelativeTime(quota.fetchedAt) : ""}
+            <button
+              type="button"
+              onClick={() => setActiveTab("antigravity")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                activeTab === "antigravity"
+                  ? palette.tabActive
+                  : palette.tabIdle
+              }`}
+            >
+              <AntigravityGlyph className="h-3.5 w-3.5" />
+              <span>Antigravity</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("cache")}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                activeTab === "cache" ? palette.tabActive : palette.tabIdle
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>缓存与速度</span>
+            </button>
+          </div>
+
+          {/* Tab 1: 总览（像素级对齐 qianyu 新版截图） */}
+          {activeTab === "overview" && (
+            <div className="space-y-4">
+              {/* 区块 A：订阅套餐 */}
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-[120px_1fr_1fr] items-center gap-3 text-[11px]">
+                  <span className="text-xs font-semibold">订阅套餐</span>
+                  <span className={`text-right ${palette.muted}`}>
+                    5 小时剩余
+                  </span>
+                  <span className={`text-right ${palette.muted}`}>
+                    每周剩余
+                  </span>
+                </div>
+
+                {overviewRows.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {overviewRows.map((row) => (
+                      <div
+                        key={row.id}
+                        className="grid grid-cols-[120px_1fr_1fr] items-center gap-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ProviderBadge dark={dark} />
+                          <span className="truncate text-xs font-medium">
+                            {row.label}
+                          </span>
+                        </div>
+
+                        {/* 5 小时剩余 */}
+                        {row.bucket5h ? (
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={`h-[7px] flex-1 overflow-hidden rounded-full ${palette.track}`}
+                            >
+                              <div
+                                className={`h-full rounded-full transition-all ${getQuotaBarColor(row.bucket5h.remainingFraction)}`}
+                                style={{
+                                  width: `${Math.max(4, Math.round(row.bucket5h.remainingFraction * 100))}%`,
+                                }}
+                              />
+                            </div>
+                            <span
+                              className={`w-[42px] text-right font-mono text-xs font-semibold ${getQuotaTextColor(row.bucket5h.remainingFraction, dark)}`}
+                            >
+                              {formatQuotaPct(row.bucket5h.remainingFraction)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`text-right font-mono text-xs ${palette.faint}`}
+                          >
+                            —
+                          </span>
+                        )}
+
+                        {/* 每周剩余 */}
+                        {row.bucket7d ? (
+                          <div className="flex items-center gap-2">
+                            <div
+                              className={`h-[7px] flex-1 overflow-hidden rounded-full ${palette.track}`}
+                            >
+                              <div
+                                className={`h-full rounded-full transition-all ${getQuotaBarColor(row.bucket7d.remainingFraction)}`}
+                                style={{
+                                  width: `${Math.max(4, Math.round(row.bucket7d.remainingFraction * 100))}%`,
+                                }}
+                              />
+                            </div>
+                            <span
+                              className={`w-[42px] text-right font-mono text-xs font-semibold ${getQuotaTextColor(row.bucket7d.remainingFraction, dark)}`}
+                            >
+                              {formatQuotaPct(row.bucket7d.remainingFraction)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`text-right font-mono text-xs ${palette.faint}`}
+                          >
+                            —
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    className={`rounded-lg border border-dashed py-2.5 text-center text-[11px] ${palette.muted} ${palette.divider}`}
+                  >
+                    {quota?.error ??
+                      (dashboardQuery.isLoading
+                        ? "正在同步官方订阅额度..."
+                        : "暂未获取到官方额度")}
+                  </div>
+                )}
+              </div>
+
+              {/* 区块 B：本机用量 + 30 天柱状图 + 近 1 天 */}
+              <div className={`border-t pt-3.5 ${palette.divider}`}>
+                <div className="grid grid-cols-[auto_1fr_auto] items-end gap-3">
+                  <div>
+                    <div className="text-xs font-semibold">本机用量</div>
+                    <div className="mt-1 font-mono text-[22px] leading-none font-bold tracking-tight">
+                      {formatTokens(last30dTokens)}
+                    </div>
+                    <div className={`mt-1 text-[11px] ${palette.muted}`}>
+                      近 30 天
+                    </div>
+                  </div>
+
+                  <LocalUsageBars series={dailySeries} dark={dark} />
+
+                  <div className="text-right">
+                    <div className={`text-[11px] ${palette.muted}`}>近 1 天</div>
+                    <div className="mt-1 font-mono text-[22px] leading-none font-bold tracking-tight">
+                      {formatTokens(last24hTokens)}
+                    </div>
+                    <div className={`mt-1 text-[11px] ${palette.muted}`}>
+                      Tokens
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 区块 C：Token 活动热力图 */}
+              <div className={`border-t pt-3.5 ${palette.divider}`}>
+                <TokenActivityHeatmap
+                  data={data?.activityHeatmap ?? []}
+                  dark={dark}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2: Antigravity 详细配速与倒计时 */}
+          {activeTab === "antigravity" && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ProviderBadge dark={dark} />
+                  <span className="text-xs font-semibold">Antigravity</span>
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${palette.pill}`}
+                  >
+                    {quota?.tierName ?? "Google AI Pro"}
+                  </span>
+                </div>
+                {isStreaming && (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                    运行中
+                  </span>
+                )}
+              </div>
+
+              <div className={`space-y-3 rounded-xl border p-3 ${palette.card}`}>
+                {quota?.groups && quota.groups.length > 0 ? (
+                  quota.groups.map((group) => (
+                    <div key={group.name} className="space-y-2">
+                      <div className="text-[11px] font-semibold">
+                        {group.label === "Gemini" ? "Google 模型" : "其他模型"}
+                      </div>
+                      {group.buckets.map((bucket) => {
+                        const pct = Math.round(bucket.remainingFraction * 100);
+                        const pacingMark = computeRemainingPacingMark(bucket);
+                        const win =
+                          bucket.window === "5h" ? "5 小时" : "每周";
+                        const cd = formatCountdown(bucket.resetTime, true);
+                        return (
+                          <div key={bucket.id} className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className={palette.muted}>
+                                {win}
+                                {cd ? ` · ${cd}后重置` : " · 未激活"}
+                              </span>
+                              <span
+                                className={`font-mono font-semibold ${getQuotaTextColor(bucket.remainingFraction, dark)}`}
+                              >
+                                {formatQuotaPct(bucket.remainingFraction)}
+                              </span>
+                            </div>
+                            <div
+                              className={`relative h-[7px] w-full overflow-hidden rounded-full ${palette.track}`}
+                            >
+                              <div
+                                className={`h-full rounded-full transition-all ${getQuotaBarColor(bucket.remainingFraction)}`}
+                                style={{ width: `${Math.max(2, pct)}%` }}
+                              />
+                              {pacingMark !== null && (
+                                <div
+                                  className={`absolute top-0 bottom-0 w-[1.5px] ${
+                                    dark ? "bg-zinc-100/85" : "bg-zinc-900/75"
+                                  }`}
+                                  style={{ left: `${pacingMark * 100}%` }}
+                                  title={`匀速配速基准剩余 ${Math.round(pacingMark * 100)}%`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
+                ) : (
+                  <div
+                    className={`py-3 text-center text-xs ${palette.muted}`}
+                  >
+                    {quota?.error ?? "暂未获取到官方额度"}
+                  </div>
+                )}
+              </div>
+
+              <div className={`text-[10px] leading-relaxed ${palette.faint}`}>
+                白色/深色竖线为当前时间周期内的匀速配速基准线；额度由官方 `agy usage` 实时同步。
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: 缓存命中率、上下文 & 速度速览 */}
+          {activeTab === "cache" && (
+            <div className="space-y-3">
+              {session && session.stats.turns > 0 ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className={`rounded-xl border p-2.5 ${palette.card}`}>
+                      <div className={`text-[10px] ${palette.muted}`}>
+                        缓存命中率
+                      </div>
+                      <div className="mt-1 font-mono text-base font-bold text-blue-400">
+                        {formatPct(session.stats.cacheHitRate, 1)}
+                      </div>
+                      <div className={`mt-0.5 text-[10px] ${palette.faint}`}>
+                        省 {formatUsd(session.stats.estimatedSavedUsd)}
+                      </div>
+                    </div>
+                    <div className={`rounded-xl border p-2.5 ${palette.card}`}>
+                      <div className={`text-[10px] ${palette.muted}`}>
+                        输出速度
+                      </div>
+                      <div className="mt-1 font-mono text-base font-bold">
+                        {data?.speed.currentTokPerSec ?? "--"}
+                        <span className={`ml-0.5 text-[10px] font-normal ${palette.muted}`}>
+                          tok/s
+                        </span>
+                      </div>
+                      <div className={`mt-0.5 text-[10px] ${palette.faint}`}>
+                        TTFT{" "}
+                        {data?.speed.avgTtftMs
+                          ? `${(data.speed.avgTtftMs / 1000).toFixed(1)}s`
+                          : "--"}
+                      </div>
+                    </div>
+                    <div className={`rounded-xl border p-2.5 ${palette.card}`}>
+                      <div className={`text-[10px] ${palette.muted}`}>
+                        等效估算
+                      </div>
+                      <div className="mt-1 font-mono text-base font-bold">
+                        {formatUsd(session.stats.estimatedCostUsd)}
+                      </div>
+                      <div className={`mt-0.5 text-[10px] ${palette.faint}`}>
+                        {session.stats.turns} 轮
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={`space-y-1.5 rounded-xl border p-3 ${palette.card}`}>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium">上下文窗口占用</span>
+                      <span className="font-mono">
+                        <strong
+                          className={
+                            contextRatio >= 0.7 ? "text-amber-400" : undefined
+                          }
+                        >
+                          {formatTokens(effectiveContextUsed)}
+                        </strong>{" "}
+                        <span className={palette.faint}>
+                          / {formatWindowSize(effectiveContextSize)}
+                        </span>
+                      </span>
+                    </div>
+                    <div
+                      className={`h-[7px] w-full overflow-hidden rounded-full ${palette.track}`}
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          contextRatio >= 0.7 ? "bg-amber-400" : "bg-blue-500"
+                        }`}
+                        style={{
+                          width: `${Math.max(2, Math.min(100, contextRatio * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className={palette.faint}>
+                        缓存 {formatTokens(session.stats.cachedReadTokens)} · 新增{" "}
+                        {formatTokens(session.stats.inputTokens)} · 输出{" "}
+                        {formatTokens(session.stats.outputTokens)}
+                      </span>
+                      {contextRatio >= 0.7 && (
+                        <span className="text-amber-400">建议新开会话</span>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div
+                  className={`rounded-xl border border-dashed p-5 text-center text-xs ${palette.muted} ${palette.divider}`}
+                >
+                  在工作台发送第一条 ACP 对话后，这里会自动统计缓存命中率、上下文占用和输出速度。
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  onDetailsOpenChange(true);
+                }}
+                className={`w-full rounded-xl border py-2 text-xs font-medium transition ${palette.card} ${palette.hover}`}
+              >
+                展开完整用量详情（模型拆解 / 单次明细）→
+              </button>
+            </div>
+          )}
+
+          {/* 底部栏：对齐 qianyu（左：更新于 HH:mm + 详情入口；右：刷新 + 设置/完整详情图标） */}
+          <div
+            className={`mt-4 flex items-center justify-between border-t pt-3 ${palette.divider}`}
+          >
+            <div className="flex items-center gap-2.5 text-[11px]">
+              <span className={palette.muted}>
+                更新于 {formatClockTime(quota?.fetchedAt)}
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  onDetailsOpenChange(true);
+                }}
+                className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium transition ${
+                  dark
+                    ? "text-zinc-300 hover:bg-white/10 hover:text-white"
+                    : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+                }`}
+              >
+                用量详情
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => void handleForceRefresh()}
@@ -522,15 +1153,26 @@ export function UsageMonitor({
                 title="立即刷新官方限额"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${palette.muted} ${refreshing ? "animate-spin" : ""}`}
+                  className={`h-4 w-4 ${palette.muted} ${refreshing ? "animate-spin" : ""}`}
                 />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  onDetailsOpenChange(true);
+                }}
+                className={`rounded-lg p-1.5 transition ${palette.hover}`}
+                title="打开用量详情与模型拆解面板"
+              >
+                <Settings className={`h-4 w-4 ${palette.muted}`} />
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 第二层：融合图一 + 图二的「用量详情」侧边抽屉 */}
+      {/* 第二层：右侧滑出「用量详情」遥测抽屉（完整保留缓存命中率 / 上下文构成 / 速度折线 / 模型拆解 / 单次明细） */}
       {detailsOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]">
           <button
@@ -542,7 +1184,6 @@ export function UsageMonitor({
           <aside
             className={`flex h-full w-[440px] max-w-[92vw] flex-col border-l shadow-2xl ${palette.drawer}`}
           >
-            {/* 顶部栏 */}
             <header
               className={`flex shrink-0 items-center justify-between border-b px-4 py-3 ${palette.divider}`}
             >
@@ -587,9 +1228,8 @@ export function UsageMonitor({
               </div>
             </header>
 
-            {/* 可滚动主体 */}
             <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
-              {/* 区块 1：当前会话（图二核心区） */}
+              {/* 区块 1：当前会话 */}
               <section className={`border-b pb-4 ${palette.divider}`}>
                 <button
                   type="button"
@@ -624,7 +1264,9 @@ export function UsageMonitor({
                             {session.projectName} / {session.threadTitle}
                           </span>
                         </div>
-                        <span className={`shrink-0 text-[11px] font-medium ${palette.muted}`}>
+                        <span
+                          className={`shrink-0 text-[11px] font-medium ${palette.muted}`}
+                        >
                           {session.modelName}
                         </span>
                       </div>
@@ -643,10 +1285,11 @@ export function UsageMonitor({
                         </span>
                       </div>
 
-                      {/* 3 列 Token 指标 */}
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <div className={`flex items-center gap-1 text-[11px] ${palette.muted}`}>
+                          <div
+                            className={`flex items-center gap-1 text-[11px] ${palette.muted}`}
+                          >
                             <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
                             <span>新增输入</span>
                           </div>
@@ -655,7 +1298,9 @@ export function UsageMonitor({
                           </div>
                         </div>
                         <div>
-                          <div className={`flex items-center gap-1 text-[11px] ${palette.muted}`}>
+                          <div
+                            className={`flex items-center gap-1 text-[11px] ${palette.muted}`}
+                          >
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                             <span>输出</span>
                           </div>
@@ -664,7 +1309,9 @@ export function UsageMonitor({
                           </div>
                         </div>
                         <div>
-                          <div className={`flex items-center gap-1 text-[11px] ${palette.muted}`}>
+                          <div
+                            className={`flex items-center gap-1 text-[11px] ${palette.muted}`}
+                          >
                             <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
                             <span>缓存命中</span>
                           </div>
@@ -674,7 +1321,6 @@ export function UsageMonitor({
                         </div>
                       </div>
 
-                      {/* 缓存命中率条 */}
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className={palette.muted}>缓存命中率</span>
@@ -701,7 +1347,6 @@ export function UsageMonitor({
                         </div>
                       </div>
 
-                      {/* 上下文窗口占用与防降智提醒 */}
                       <div className="space-y-1.5 pt-1">
                         <div className="flex items-center justify-between text-[11px]">
                           <div className="flex items-center gap-1.5">
@@ -716,7 +1361,9 @@ export function UsageMonitor({
                             )}
                           </div>
                           <span className="font-mono text-[11px]">
-                            <strong>{formatTokens(effectiveContextUsed)}</strong>{" "}
+                            <strong>
+                              {formatTokens(effectiveContextUsed)}
+                            </strong>{" "}
                             <span className={palette.faint}>
                               / {formatWindowSize(effectiveContextSize)} · 峰值{" "}
                               {formatTokens(session.peakContextUsed)}
@@ -755,57 +1402,76 @@ export function UsageMonitor({
 
                         <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
                           <div className="flex items-center justify-between">
-                            <span className={`inline-flex items-center gap-1.5 ${palette.muted}`}>
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${palette.muted}`}
+                            >
                               <span className="h-2 w-2 rounded-sm bg-blue-500" />
                               历史缓存
                             </span>
                             <span className="font-mono">
                               {formatTokens(ctxCached)}{" "}
                               <span className={palette.faint}>
-                                {Math.round((ctxCached / ctxBreakdownTotal) * 100)}%
+                                {Math.round(
+                                  (ctxCached / ctxBreakdownTotal) * 100,
+                                )}
+                                %
                               </span>
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className={`inline-flex items-center gap-1.5 ${palette.muted}`}>
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${palette.muted}`}
+                            >
                               <span className="h-2 w-2 rounded-sm bg-zinc-500" />
                               新增输入
                             </span>
                             <span className="font-mono">
                               {formatTokens(ctxNewInput)}{" "}
                               <span className={palette.faint}>
-                                {Math.round((ctxNewInput / ctxBreakdownTotal) * 100)}%
+                                {Math.round(
+                                  (ctxNewInput / ctxBreakdownTotal) * 100,
+                                )}
+                                %
                               </span>
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className={`inline-flex items-center gap-1.5 ${palette.muted}`}>
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${palette.muted}`}
+                            >
                               <span className="h-2 w-2 rounded-sm bg-amber-500" />
                               思考过程
                             </span>
                             <span className="font-mono">
                               {formatTokens(ctxThought)}{" "}
                               <span className={palette.faint}>
-                                {Math.round((ctxThought / ctxBreakdownTotal) * 100)}%
+                                {Math.round(
+                                  (ctxThought / ctxBreakdownTotal) * 100,
+                                )}
+                                %
                               </span>
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className={`inline-flex items-center gap-1.5 ${palette.muted}`}>
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${palette.muted}`}
+                            >
                               <span className="h-2 w-2 rounded-sm bg-emerald-500" />
                               模型回复
                             </span>
                             <span className="font-mono">
                               {formatTokens(ctxOutput)}{" "}
                               <span className={palette.faint}>
-                                {Math.round((ctxOutput / ctxBreakdownTotal) * 100)}%
+                                {Math.round(
+                                  (ctxOutput / ctxBreakdownTotal) * 100,
+                                )}
+                                %
                               </span>
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* 单次请求明细折叠 */}
                       <div className="pt-1">
                         <button
                           type="button"
@@ -887,7 +1553,7 @@ export function UsageMonitor({
                   ))}
               </section>
 
-              {/* 区块 2：输出速度 & TTFT（图二中段） */}
+              {/* 区块 2：输出速度 & TTFT */}
               <section className={`border-b pb-4 ${palette.divider}`}>
                 <button
                   type="button"
@@ -904,7 +1570,9 @@ export function UsageMonitor({
                       <ChevronDown className="h-3.5 w-3.5 opacity-60" />
                     )}
                   </span>
-                  <span className={`inline-flex items-center gap-1 text-[11px] ${palette.muted}`}>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] ${palette.muted}`}
+                  >
                     <Activity className="h-3 w-3 text-emerald-500" />
                     {data?.speed.lastTurnAt
                       ? formatRelativeTime(data.speed.lastTurnAt)
@@ -943,7 +1611,7 @@ export function UsageMonitor({
                 )}
               </section>
 
-              {/* 区块 3：官方用量限额（5 小时 / 本周） */}
+              {/* 区块 3：官方用量限额 */}
               <section className={`border-b pb-4 ${palette.divider}`}>
                 <button
                   type="button"
@@ -977,18 +1645,21 @@ export function UsageMonitor({
                                 : "text-indigo-500"
                             }`}
                           >
-                            {group.label === "Gemini" ? "Gemini" : "第三方模型"}
+                            {group.label === "Gemini"
+                              ? "Google 模型"
+                              : "其他模型"}
                           </div>
                           {group.buckets.map((bucket) => {
                             const remainingPct = Math.round(
                               bucket.remainingFraction * 100,
                             );
-                            const pacingMark = computeRemainingPacingMark(bucket);
+                            const pacingMark =
+                              computeRemainingPacingMark(bucket);
                             const title =
                               bucket.window === "5h"
                                 ? "5 小时"
                                 : bucket.window === "weekly"
-                                  ? "本周"
+                                  ? "每周"
                                   : bucket.name;
                             const countdown = formatCountdown(
                               bucket.resetTime,
@@ -999,9 +1670,10 @@ export function UsageMonitor({
                                 <div className="flex items-center justify-between text-xs">
                                   <span className="font-medium">{title}</span>
                                   <span
-                                    className={`font-mono font-semibold ${getQuotaTextColor(bucket.remainingFraction)}`}
+                                    className={`font-mono font-semibold ${getQuotaTextColor(bucket.remainingFraction, dark)}`}
                                   >
-                                    剩余 {remainingPct}%
+                                    剩余{" "}
+                                    {formatQuotaPct(bucket.remainingFraction)}
                                   </span>
                                 </div>
                                 <div
@@ -1014,7 +1686,9 @@ export function UsageMonitor({
                                   {pacingMark !== null && (
                                     <div
                                       className={`absolute top-0 bottom-0 w-[1.5px] ${
-                                        dark ? "bg-zinc-200/80" : "bg-zinc-900/75"
+                                        dark
+                                          ? "bg-zinc-200/80"
+                                          : "bg-zinc-900/75"
                                       }`}
                                       style={{ left: `${pacingMark * 100}%` }}
                                     />
@@ -1048,7 +1722,7 @@ export function UsageMonitor({
                 )}
               </section>
 
-              {/* 区块 4：本期消耗 + 14 天趋势 + 按模型拆解（图一 + 图二底部） */}
+              {/* 区块 4：本期消耗 + 30 天柱状图 + 按模型拆解 */}
               <section className="space-y-3 pb-2">
                 <button
                   type="button"
@@ -1072,7 +1746,6 @@ export function UsageMonitor({
 
                 {!collapsed.period && (
                   <div className="space-y-3">
-                    {/* 周期切换 Tab */}
                     <div
                       className={`grid grid-cols-3 rounded-lg p-0.5 text-xs ${
                         dark ? "bg-zinc-900" : "bg-zinc-100"
@@ -1105,7 +1778,6 @@ export function UsageMonitor({
                       ))}
                     </div>
 
-                    {/* 总额 + 14 天迷你柱状图 */}
                     <div className="flex items-end justify-between gap-3">
                       <div>
                         <div className="font-mono text-2xl font-bold tracking-tight">
@@ -1120,17 +1792,20 @@ export function UsageMonitor({
                         </div>
                       </div>
 
-                      <div className="flex h-11 items-end gap-1">
-                        {dailySeries.map((item, idx) => {
+                      <div className="flex h-11 items-end gap-[2px]">
+                        {dailySeries.slice(-14).map((item, idx, arr) => {
                           const raw =
                             item.estimatedCostUsd > 0
                               ? item.estimatedCostUsd
                               : item.totalTokens;
                           const heightPct =
                             raw > 0
-                              ? Math.max(14, Math.round((raw / maxDailyValue) * 100))
+                              ? Math.max(
+                                  14,
+                                  Math.round((raw / maxDailyValue) * 100),
+                                )
                               : 8;
-                          const isToday = idx === dailySeries.length - 1;
+                          const isToday = idx === arr.length - 1;
                           return (
                             <div
                               key={item.date}
@@ -1149,7 +1824,6 @@ export function UsageMonitor({
                       </div>
                     </div>
 
-                    {/* 周期汇总行 */}
                     <div className="flex items-center justify-between text-[11px]">
                       <span>
                         <span className={palette.muted}>总 Tokens </span>
@@ -1171,7 +1845,6 @@ export function UsageMonitor({
                       </span>
                     </div>
 
-                    {/* 新增输入 / 输出 / 缓存命中 */}
                     <div className="grid grid-cols-3 gap-2">
                       <div>
                         <div className={`text-[10px] ${palette.muted}`}>
@@ -1218,11 +1891,12 @@ export function UsageMonitor({
                       </div>
                     </div>
 
-                    {/* 按模型拆解（对齐图一） */}
                     <div className={`border-t pt-3 ${palette.divider}`}>
                       <div className="mb-2 flex items-center justify-between text-xs">
                         <span className="font-semibold">按模型拆解</span>
-                        <span className={`font-mono text-[11px] ${palette.faint}`}>
+                        <span
+                          className={`font-mono text-[11px] ${palette.faint}`}
+                        >
                           {periodModels.length} 个模型
                         </span>
                       </div>

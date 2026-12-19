@@ -529,7 +529,9 @@ export const UsageDashboardResponseSchema = z.object({
     week: UsageAggregateBucketSchema,
     month: UsageAggregateBucketSchema,
   }),
+  last24hTokens: z.number(),
   dailySeries: z.array(UsageDailySeriesItemSchema),
+  activityHeatmap: z.array(UsageDailySeriesItemSchema),
   modelBreakdownByPeriod: z.object({
     today: z.array(UsageModelBreakdownItemSchema),
     week: z.array(UsageModelBreakdownItemSchema),

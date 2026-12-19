@@ -484,6 +484,18 @@ function buildSessionSummary(
   };
 }
 
+function buildActivityHeatmap(
+  turns: UsageTurnRecord[],
+  weeks = 39,
+): UsageDailySeriesItem[] {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // 周一=0 .. 周日=6，让热力图对齐完整 7 行周视图，最后一列截止到本周
+  const todayDayOfWeek = (today.getDay() + 6) % 7;
+  const totalDays = (weeks - 1) * 7 + (todayDayOfWeek + 1);
+  return buildDailySeries(turns, totalDays);
+}
+
 export async function getUsageDashboard(options?: {
   conversationId?: string;
   forceRefreshQuota?: boolean;
@@ -500,16 +512,21 @@ export async function getUsageDashboard(options?: {
     now.getMonth(),
     now.getDate(),
   ).getTime();
+  const oneDayAgoMs = now.getTime() - 24 * 60 * 60 * 1000;
   const sevenDaysAgoMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
   const thirtyDaysAgoMs = now.getTime() - 30 * 24 * 60 * 60 * 1000;
 
   const todayTurns: UsageTurnRecord[] = [];
   const weekTurns: UsageTurnRecord[] = [];
   const monthTurns: UsageTurnRecord[] = [];
+  let last24hTokens = 0;
 
   for (const t of turns) {
     const ts = new Date(t.timestamp).getTime();
     if (Number.isNaN(ts)) continue;
+    if (ts >= oneDayAgoMs) {
+      last24hTokens += t.totalTokens;
+    }
     if (ts >= thirtyDaysAgoMs) {
       monthTurns.push(t);
       if (ts >= sevenDaysAgoMs) {
@@ -555,7 +572,9 @@ export async function getUsageDashboard(options?: {
       week: aggregateTurns(weekTurns),
       month: aggregateTurns(monthTurns),
     },
-    dailySeries: buildDailySeries(turns, 14),
+    last24hTokens,
+    dailySeries: buildDailySeries(turns, 30),
+    activityHeatmap: buildActivityHeatmap(turns, 39),
     modelBreakdownByPeriod: {
       today: buildModelBreakdown(todayTurns),
       week: buildModelBreakdown(weekTurns),
