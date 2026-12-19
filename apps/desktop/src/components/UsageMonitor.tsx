@@ -31,6 +31,7 @@ interface UsageMonitorProps {
   liveContext?: { used: number; size: number } | null;
   detailsOpen: boolean;
   onDetailsOpenChange: (open: boolean) => void;
+  compactTrigger?: boolean;
 }
 
 function formatTokens(n: number): string {
@@ -520,6 +521,7 @@ export function UsageMonitor({
   liveContext,
   detailsOpen,
   onDetailsOpenChange,
+  compactTrigger = false,
 }: UsageMonitorProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<PopoverTab>("overview");
@@ -722,36 +724,70 @@ export function UsageMonitor({
 
   return (
     <div ref={popoverRef} className="relative">
-      {/* 左下角触发按钮 */}
-      <button
-        type="button"
-        onClick={() => setPopoverOpen((v) => !v)}
-        className={`flex w-full items-center justify-between rounded-[10px] border px-2.5 py-1.5 text-[11px] transition ${
-          dark
-            ? "border-white/[0.075] bg-white/[0.035] hover:border-emerald-400/40"
-            : "border-slate-900/[0.08] bg-[#f7f8fa] hover:border-emerald-400/60"
-        }`}
-        title="查看订阅套餐剩余、本机用量与 Token 活动"
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <Gauge className="h-3.5 w-3.5 text-emerald-500" />
-          <span>用量与缓存</span>
-        </span>
-        <span className="inline-flex items-center gap-1 font-mono text-[10px]">
-          {gemini5h ? (
-            <span className={getQuotaTextColor(gemini5h.remainingFraction, dark)}>
-              {formatQuotaPct(gemini5h.remainingFraction)}
-            </span>
-          ) : (
-            <span className={palette.muted}>查看</span>
+      {/* 左下角触发按钮：支持底栏紧凑图标态（对齐 qianyu 极简底栏）与卡片态 */}
+      {compactTrigger ? (
+        <button
+          type="button"
+          onClick={() => setPopoverOpen((v) => !v)}
+          className={`relative rounded-[10px] p-1.5 transition ${
+            popoverOpen
+              ? dark
+                ? "bg-white/[0.1] text-[#eef1f6]"
+                : "bg-slate-900/[0.08] text-[#111827]"
+              : dark
+                ? "text-[#b2bac6] hover:bg-white/[0.05] hover:text-[#eef1f6]"
+                : "text-[#4b5563] hover:bg-slate-900/[0.045] hover:text-[#111827]"
+          }`}
+          title={
+            gemini5h
+              ? `用量与缓存（5h 剩余 ${formatQuotaPct(gemini5h.remainingFraction)}${
+                  session && session.stats.turns > 0
+                    ? ` · 缓存命中 ${Math.round(session.stats.cacheHitRate * 100)}%`
+                    : ""
+                }）`
+              : "查看订阅套餐剩余、本机用量与 Token 活动"
+          }
+        >
+          <Gauge className="h-4 w-4" strokeWidth={1.65} />
+          {gemini5h && (
+            <span
+              className={`absolute top-1 right-1 h-1.5 w-1.5 rounded-full ${getQuotaBarColor(gemini5h.remainingFraction)}`}
+            />
           )}
-          {session && session.stats.turns > 0 && (
-            <span className={palette.faint}>
-              · {Math.round(session.stats.cacheHitRate * 100)}%
-            </span>
-          )}
-        </span>
-      </button>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setPopoverOpen((v) => !v)}
+          className={`flex w-full items-center justify-between rounded-[10px] border px-2.5 py-1.5 text-[11px] transition ${
+            dark
+              ? "border-white/[0.075] bg-white/[0.035] hover:border-emerald-400/40"
+              : "border-slate-900/[0.08] bg-[#f7f8fa] hover:border-emerald-400/60"
+          }`}
+          title="查看订阅套餐剩余、本机用量与 Token 活动"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Gauge className="h-3.5 w-3.5 text-emerald-500" />
+            <span>用量与缓存</span>
+          </span>
+          <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+            {gemini5h ? (
+              <span
+                className={getQuotaTextColor(gemini5h.remainingFraction, dark)}
+              >
+                {formatQuotaPct(gemini5h.remainingFraction)}
+              </span>
+            ) : (
+              <span className={palette.muted}>查看</span>
+            )}
+            {session && session.stats.turns > 0 && (
+              <span className={palette.faint}>
+                · {Math.round(session.stats.cacheHitRate * 100)}%
+              </span>
+            )}
+          </span>
+        </button>
+      )}
 
       {/* 第一层：对齐 qianyu 新版 UI 的用量总览浮窗 */}
       {popoverOpen && (

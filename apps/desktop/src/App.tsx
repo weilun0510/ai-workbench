@@ -151,6 +151,9 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null,
   );
+  const [expandedProjectIds, setExpandedProjectIds] = useState<
+    Record<string, boolean>
+  >({});
   const [showAddProject, setShowAddProject] = useState(false);
   const [manualProjectPath, setManualProjectPath] = useState("");
   const [addProjectError, setAddProjectError] = useState<string | null>(null);
@@ -569,31 +572,39 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  const handleNewChat = async () => {
+  const handleNewChat = async (targetProjectId?: string) => {
     chatAbortRef.current?.abort();
     setIsStreamingChat(false);
-    const nextId = `conv_${activeProjectId}_${Date.now()}`;
+    const projId = targetProjectId ?? activeProjectId;
+    const projName =
+      projectsQuery.data?.find((p) => p.id === projId)?.name ??
+      activeProjectName;
+    if (targetProjectId && targetProjectId !== activeProjectId) {
+      setSelectedProjectId(targetProjectId);
+    }
+    const nextId = `conv_${projId}_${Date.now()}`;
     const newThread: ChatThread = {
       id: nextId,
-      projectId: activeProjectId,
+      projectId: projId,
       title: "新对话",
       messages: [
         {
           id: `welcome_${nextId}`,
           role: "assistant",
-          content: `已在项目「${activeProjectName}」下开启全新干净的 ACP 上下文会话，首条指令将自动前置挂载你的 Pinned 常驻记忆。`,
+          content: `已在项目「${projName}」下开启全新干净的 ACP 上下文会话，首条指令将自动前置挂载你的 Pinned 常驻记忆。`,
           timestamp: nowTimeLabel(),
         },
       ],
     };
     setThreadsByProject((prev) => ({
       ...prev,
-      [activeProjectId]: [newThread, ...(prev[activeProjectId] ?? projectThreads)],
+      [projId]: [newThread, ...(prev[projId] ?? [])],
     }));
     setActiveThreadIdByProject((prev) => ({
       ...prev,
-      [activeProjectId]: nextId,
+      [projId]: nextId,
     }));
+    setExpandedProjectIds((prev) => ({ ...prev, [projId]: true }));
     setMainMode("chat");
   };
 
@@ -840,11 +851,34 @@ export function App() {
           "bg-white border-slate-900/[0.12] text-[#111827] placeholder:text-[#8c95a3]",
       };
 
-  const recentThreads = projectThreads;
+  // 汇总跨项目的「最近」会话列表（按最新活跃优先，自动去重）
+  const recentThreads = (() => {
+    const projectOrder = projectsQuery.data?.map((p) => p.id) ?? [
+      activeProjectId,
+    ];
+    const all: ChatThread[] = [];
+    const seen = new Set<string>();
+    const pushThread = (t: ChatThread) => {
+      if (seen.has(t.id)) return;
+      seen.add(t.id);
+      all.push(t);
+    };
+    for (const t of projectThreads) pushThread(t);
+    for (const pid of projectOrder) {
+      for (const t of threadsByProject[pid] ?? []) {
+        pushThread(t);
+      }
+    }
+    return all;
+  })();
+
+  const pendingBackupCount =
+    (backupStatusQuery.data?.dirtyDataCount ?? 0) +
+    (backupStatusQuery.data?.aheadCount ?? 0);
 
   return (
     <div className={`flex h-screen w-screen overflow-hidden ${theme.shell}`}>
-      {/* 第 1 栏：macOS 磨砂曜石风格左侧导航栏（对齐 docs/DESIGN.md） */}
+      {/* 第 1 栏：macOS 磨砂曜石风格左侧导航栏（功能划分对齐 qianyu 新版） */}
       {sidebarOpen && (
         <aside
           className={`flex w-[228px] shrink-0 flex-col justify-between border-r ${theme.sidebar}`}
@@ -853,7 +887,7 @@ export function App() {
             {/* 顶部标题栏：为 macOS 三色红绿灯留出安全区 + 折叠图标 */}
             <div
               data-tauri-drag-region
-              className="flex h-11 shrink-0 items-center justify-between pr-2.5 pl-[76px]"
+              className="flex h-11 shrink-0 items-center justify-start pr-2.5 pl-[76px]"
             >
               <button
                 type="button"
@@ -863,19 +897,16 @@ export function App() {
               >
                 <PanelLeft className="h-4 w-4" strokeWidth={1.65} />
               </button>
-              <span className={`text-[10px] font-medium ${theme.subtle}`}>
-                {agyAgent?.installed ? "● ACP" : "Offline"}
-              </span>
             </div>
 
-            {/* 一级功能导航：紧凑细线图标 + 胶囊选中态 */}
+            {/* 一级功能导航（4 项核心入口：新聊天 / 笔记 / 画布 / 拓展） */}
             <nav className="space-y-0.5 px-2.5">
               <button
                 type="button"
                 onClick={() => void handleNewChat()}
                 className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
                   mainMode === "chat"
-                    ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium hover:bg-white/[0.05]`
+                    ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium ${dark ? "hover:bg-white/[0.05]" : "hover:bg-slate-900/[0.045]"}`
                     : theme.hoverItem
                 }`}
               >
@@ -912,22 +943,12 @@ export function App() {
                 <Puzzle className="h-4 w-4 shrink-0" strokeWidth={1.65} />
                 <span>拓展</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setRightTab("browser")}
-                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
-                  rightTab === "browser" ? theme.activeItem : theme.hoverItem
-                }`}
-              >
-                <Globe className="h-4 w-4 shrink-0" strokeWidth={1.65} />
-                <span>浏览器</span>
-              </button>
             </nav>
 
-            {/* 可滚动工作区：项目 + 最近会话（底部带平滑渐隐遮罩） */}
-            <div className="wb-scroll-fade mt-5 flex-1 overflow-y-auto px-2.5 pb-6">
-              {/* 项目区 */}
-              <div className="mb-1.5 flex items-center justify-between px-2">
+            {/* 可滚动工作区：项目文件夹树 + 跨项目最近会话（底部平滑渐隐） */}
+            <div className="wb-scroll-fade mt-5 flex-1 overflow-y-auto px-2.5 pb-7">
+              {/* 项目区（可展开文件夹 + 下挂该项目会话） */}
+              <div className="mb-1.5 flex items-center justify-between px-2.5">
                 <span className={`text-[11px] font-medium ${theme.subtle}`}>
                   项目
                 </span>
@@ -1002,69 +1023,105 @@ export function App() {
               <div className="space-y-0.5">
                 {projectsQuery.data?.map((proj) => {
                   const isSelected = proj.id === activeProjectId;
+                  const isExpanded =
+                    expandedProjectIds[proj.id] ?? isSelected;
+                  const projThreads = threadsByProject[proj.id] ?? [];
                   return (
-                    <div
-                      key={proj.id}
-                      className={`group flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
-                        isSelected
-                          ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium`
-                          : theme.hoverItem
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedProjectId(proj.id);
-                          setMainMode("chat");
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        title={proj.path}
+                    <div key={proj.id} className="space-y-0.5">
+                      <div
+                        className={`group flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                          isSelected
+                            ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium`
+                            : theme.hoverItem
+                        }`}
                       >
-                        {isSelected ? (
-                          <FolderGit2
-                            className="h-4 w-4 shrink-0 text-emerald-400"
-                            strokeWidth={1.65}
-                          />
-                        ) : (
-                          <Folder
-                            className="h-4 w-4 shrink-0 opacity-75"
-                            strokeWidth={1.65}
-                          />
-                        )}
-                        <span className="truncate">{proj.name}</span>
-                      </button>
-                      {!proj.isDefault && (
                         <button
                           type="button"
-                          onClick={() => removeProjectMutation.mutate(proj.id)}
-                          className="hidden rounded p-0.5 text-zinc-400 hover:text-rose-400 group-hover:block"
-                          title="从工作台列表移除（不会删除硬盘文件）"
+                          onClick={() => {
+                            setSelectedProjectId(proj.id);
+                            setExpandedProjectIds((prev) => ({
+                              ...prev,
+                              [proj.id]: !(prev[proj.id] ?? isSelected),
+                            }));
+                            setMainMode("chat");
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          title={proj.path}
                         >
-                          <X className="h-3 w-3" />
+                          {isSelected ? (
+                            <FolderOpen
+                              className="h-4 w-4 shrink-0"
+                              strokeWidth={1.65}
+                            />
+                          ) : (
+                            <Folder
+                              className="h-4 w-4 shrink-0 opacity-75"
+                              strokeWidth={1.65}
+                            />
+                          )}
+                          <span className="truncate">{proj.name}</span>
                         </button>
+                        <div className="hidden items-center gap-0.5 group-hover:flex">
+                          <button
+                            type="button"
+                            onClick={() => void handleNewChat(proj.id)}
+                            className={`rounded p-0.5 transition ${theme.hoverItem}`}
+                            title={`在 ${proj.name} 中新开聊天`}
+                          >
+                            <SquarePen className="h-3 w-3" strokeWidth={1.65} />
+                          </button>
+                          {!proj.isDefault && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removeProjectMutation.mutate(proj.id)
+                              }
+                              className="rounded p-0.5 text-zinc-400 hover:text-rose-400"
+                              title="从工作台列表移除（不会删除硬盘文件）"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && projThreads.length > 0 && (
+                        <div className="space-y-0.5 pl-4">
+                          {projThreads.slice(0, 3).map((thread) => {
+                            const isActive =
+                              mainMode === "chat" &&
+                              proj.id === activeProjectId &&
+                              thread.id === activeThreadId;
+                            return (
+                              <button
+                                key={`proj_${proj.id}_${thread.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedProjectId(proj.id);
+                                  setActiveThreadIdByProject((prev) => ({
+                                    ...prev,
+                                    [proj.id]: thread.id,
+                                  }));
+                                  setMainMode("chat");
+                                }}
+                                className={`flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px] transition ${
+                                  isActive ? theme.activeItem : theme.hoverItem
+                                }`}
+                              >
+                                <AntigravityMiniGlyph className="h-3.5 w-3.5" />
+                                <span className="truncate">{thread.title}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => setRightTab("git")}
-                  className={`flex w-full items-center justify-between rounded-[10px] py-1.5 pr-2.5 pl-7 text-[12px] transition ${
-                    rightTab === "git" ? theme.activeItem : theme.hoverItem
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <GitBranch className="h-3.5 w-3.5 opacity-75" strokeWidth={1.65} />
-                    <span>Git 变更验收</span>
-                  </span>
-                  <span className="font-mono text-[10px] text-amber-400">
-                    {gitQuery.data?.changes.length ?? 0}
-                  </span>
-                </button>
               </div>
 
-              {/* 最近会话区（对齐 qianyu 截图：每行带 Agent 徽章 + 胶囊激活态） */}
-              <div className="mt-5 mb-1.5 px-2">
+              {/* 最近会话区（跨项目全量最近记录，对齐 qianyu 截图） */}
+              <div className="mt-5 mb-1.5 px-2.5">
                 <span className={`text-[11px] font-medium ${theme.subtle}`}>
                   最近
                 </span>
@@ -1072,7 +1129,11 @@ export function App() {
               <div className="space-y-0.5">
                 {recentThreads.map((thread) => {
                   const isActive =
-                    mainMode === "chat" && thread.id === activeThreadId;
+                    mainMode === "chat" &&
+                    thread.projectId === activeProjectId &&
+                    thread.id === activeThreadId;
+                  const ownerThreads =
+                    threadsByProject[thread.projectId] ?? projectThreads;
                   return (
                     <div
                       key={thread.id}
@@ -1083,9 +1144,10 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => {
+                          setSelectedProjectId(thread.projectId);
                           setActiveThreadIdByProject((prev) => ({
                             ...prev,
-                            [activeProjectId]: thread.id,
+                            [thread.projectId]: thread.id,
                           }));
                           setMainMode("chat");
                         }}
@@ -1094,11 +1156,14 @@ export function App() {
                         <AntigravityMiniGlyph className="h-3.5 w-3.5" />
                         <span className="truncate">{thread.title}</span>
                       </button>
-                      {recentThreads.length > 1 && (
+                      {ownerThreads.length > 1 && (
                         <button
                           type="button"
                           onClick={() =>
-                            void handleDeleteThread(activeProjectId, thread.id)
+                            void handleDeleteThread(
+                              thread.projectId,
+                              thread.id,
+                            )
                           }
                           className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:text-rose-400 group-hover/thread:block"
                           title="删除该历史对话"
@@ -1113,9 +1178,21 @@ export function App() {
             </div>
           </div>
 
-          {/* 底部固定操作区：用量浮窗 + 云备份 + 设置与主题切换 */}
-          <div className="space-y-1.5 px-2.5 pt-1 pb-2.5">
-            <div className="space-y-1">
+          {/* 极简单行固定底栏：左侧「设置」，右侧收纳「用量浮窗 / 云备份 / 主题切换」图标 */}
+          <div className="flex items-center justify-between gap-1 px-2.5 py-2.5">
+            <button
+              type="button"
+              onClick={() => setMainMode("customize")}
+              className={`flex flex-1 items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                mainMode === "customize" ? theme.activeItem : theme.hoverItem
+              }`}
+              title="设置、记忆与 ACP 调度中心"
+            >
+              <Settings className="h-4 w-4" strokeWidth={1.65} />
+              <span>设置</span>
+            </button>
+
+            <div className="flex items-center gap-0.5">
               <UsageMonitor
                 dark={dark}
                 conversationId={activeThreadId}
@@ -1123,6 +1200,7 @@ export function App() {
                 liveContext={liveContextByThread[activeThreadId] ?? null}
                 detailsOpen={usageDetailsOpen}
                 onDetailsOpenChange={setUsageDetailsOpen}
+                compactTrigger
               />
               <button
                 type="button"
@@ -1134,40 +1212,24 @@ export function App() {
                   }
                 }}
                 disabled={syncBackupMutation.isPending}
-                className={`flex w-full items-center justify-between rounded-[10px] border px-2.5 py-1.5 text-[11px] transition ${theme.surface} hover:border-emerald-400/40`}
-                title="一键备份记忆、历史对话、笔记和画布到 GitHub 私有仓库"
+                className={`relative rounded-[10px] p-1.5 transition ${theme.hoverItem}`}
+                title={
+                  syncBackupMutation.isPending
+                    ? "云备份同步中..."
+                    : backupStatusQuery.data?.remoteUrl
+                      ? pendingBackupCount > 0
+                        ? `一键云备份（${pendingBackupCount} 项待同步）`
+                        : "一键云备份（已同步）"
+                      : "前往配置 GitHub 私有库云备份"
+                }
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Cloud className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.65} />
-                  <span>
-                    {syncBackupMutation.isPending
-                      ? "备份同步中..."
-                      : backupStatusQuery.data?.remoteUrl
-                        ? "一键云备份"
-                        : "配置云备份"}
-                  </span>
-                </span>
-                <span className="font-mono text-[10px] text-amber-400">
-                  {(backupStatusQuery.data?.dirtyDataCount ?? 0) +
-                    (backupStatusQuery.data?.aheadCount ?? 0) >
-                  0
-                    ? `待同步 ${(backupStatusQuery.data?.dirtyDataCount ?? 0) + (backupStatusQuery.data?.aheadCount ?? 0)}`
-                    : "已同步"}
-                </span>
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between pt-0.5">
-              <button
-                type="button"
-                onClick={() => setMainMode("customize")}
-                className={`flex flex-1 items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
-                  mainMode === "customize" ? theme.activeItem : theme.hoverItem
-                }`}
-                title="自定义与设置"
-              >
-                <Settings className="h-4 w-4" strokeWidth={1.65} />
-                <span>设置</span>
+                <Cloud
+                  className={`h-4 w-4 ${syncBackupMutation.isPending ? "animate-pulse text-emerald-400" : ""}`}
+                  strokeWidth={1.65}
+                />
+                {pendingBackupCount > 0 && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-amber-400" />
+                )}
               </button>
               <button
                 type="button"
@@ -1793,6 +1855,11 @@ export function App() {
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span>{tab.label}</span>
+                {tab.id === "git" && (gitQuery.data?.changes.length ?? 0) > 0 && (
+                  <span className="rounded-full bg-amber-400/15 px-1.5 py-0.2 font-mono text-[10px] text-amber-400">
+                    {gitQuery.data?.changes.length}
+                  </span>
+                )}
               </button>
             );
           })}
