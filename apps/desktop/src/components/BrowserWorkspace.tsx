@@ -171,15 +171,15 @@ export function BrowserWorkspace({
   };
 
   const panel = dark
-    ? "bg-zinc-950 border-zinc-800 text-zinc-100"
-    : "bg-white border-zinc-200/80 text-zinc-900";
+    ? "bg-[#141518] border-white/[0.075] text-[#eef1f6]"
+    : "bg-white border-slate-900/[0.08] text-[#111827]";
   const bar = dark
-    ? "bg-zinc-900/70 border-zinc-800"
-    : "bg-zinc-50 border-zinc-200/80";
+    ? "bg-[#1b2027] border-white/[0.075]"
+    : "bg-[#f2f4f7] border-slate-900/[0.08]";
   const inputCls = dark
-    ? "bg-zinc-900 border-zinc-800 text-zinc-100"
-    : "bg-white border-zinc-200 text-zinc-900";
-  const muted = dark ? "text-zinc-400" : "text-zinc-500";
+    ? "bg-[#1b1f26] border-white/[0.09] text-[#eef1f6]"
+    : "bg-white border-slate-900/[0.12] text-[#111827]";
+  const muted = dark ? "text-[#b2bac6]" : "text-[#4b5563]";
 
   return (
     <div

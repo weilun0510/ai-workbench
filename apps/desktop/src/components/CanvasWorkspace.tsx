@@ -112,11 +112,11 @@ export function CanvasWorkspace({ dark }: CanvasWorkspaceProps) {
   );
 
   const barBg = dark
-    ? "border-zinc-800 bg-zinc-950 text-zinc-200"
-    : "border-zinc-200/80 bg-white text-zinc-800";
+    ? "border-white/[0.075] bg-[#141518] text-[#eef1f6]"
+    : "border-slate-900/[0.08] bg-white text-[#111827]";
   const inputBg = dark
-    ? "border-zinc-800 bg-zinc-900 text-zinc-100"
-    : "border-zinc-200 bg-zinc-50 text-zinc-900";
+    ? "border-white/[0.09] bg-[#1b1f26] text-[#eef1f6]"
+    : "border-slate-900/[0.12] bg-[#f7f8fa] text-[#111827]";
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">

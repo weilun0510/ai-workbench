@@ -32,4 +32,5 @@
 - `notes/bobo-columns-distilled.md`：`usehook.cn` 核心专栏体系精炼总纲
 - `notes/action-pack-week1.md`：波波 1v1 约课高杠杆问题单 & 自媒体 IP 首发方案
 - `docs/architecture.md`：个人工作台（Nook + ACP/MCP 融合版）技术架构说明书
+- `docs/DESIGN.md`：个人工作台视觉设计系统与色调规范（Obsidian Frost · macOS 原生深色磨砂风格，UI 改动必读）
 - `.agents/skills/bobo-ai-engineering/SKILL.md`：5 大研发场景标准 SOP Skill

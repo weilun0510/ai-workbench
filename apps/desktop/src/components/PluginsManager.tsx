@@ -75,15 +75,15 @@ export function PluginsManager({ dark }: PluginsManagerProps) {
   });
 
   const surface = dark
-    ? "bg-zinc-900/60 border-zinc-800"
-    : "bg-zinc-50/80 border-zinc-200/80";
+    ? "bg-white/[0.035] border-white/[0.075]"
+    : "bg-[#f7f8fa] border-slate-900/[0.08]";
   const panel = dark
-    ? "bg-zinc-950 border-zinc-800"
-    : "bg-white border-zinc-200/80";
+    ? "bg-[#141518] border-white/[0.075]"
+    : "bg-white border-slate-900/[0.08]";
   const inputCls = dark
-    ? "bg-zinc-900 border-zinc-800 text-zinc-100"
-    : "bg-white border-zinc-200 text-zinc-900";
-  const muted = dark ? "text-zinc-400" : "text-zinc-500";
+    ? "bg-[#1b1f26] border-white/[0.09] text-[#eef1f6]"
+    : "bg-white border-slate-900/[0.12] text-[#111827]";
+  const muted = dark ? "text-[#b2bac6]" : "text-[#4b5563]";
 
   const enabledCount =
     pluginsQuery.data?.filter((p) => p.enabled).length ?? 0;

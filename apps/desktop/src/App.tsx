@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Cloud,
   CloudUpload,
-  Cpu,
   Folder,
   FolderGit2,
   FolderOpen,
@@ -19,15 +18,19 @@ import {
   Globe,
   ImagePlus,
   LogIn,
-  MessageSquarePlus,
   Moon,
+  NotebookPen,
+  PanelLeft,
   PenTool,
   Pin,
   Play,
   Plug,
+  Puzzle,
   Send,
   Settings,
+  Shapes,
   Square,
+  SquarePen,
   Sun,
   Terminal,
   Wrench,
@@ -99,8 +102,33 @@ function nowTimeLabel() {
   });
 }
 
+function AntigravityMiniGlyph({ className = "h-3.5 w-3.5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} aria-hidden="true">
+      <defs>
+        <linearGradient id="ag-nav-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#3b82f6" />
+          <stop offset="50%" stopColor="#6366f1" />
+          <stop offset="100%" stopColor="#ec4899" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M5.2 19.2c1.8-4.7 3.8-11.2 6.8-14.2 3 3 5 9.5 6.8 14.2-2.2-1.4-4.2-4.6-6.8-4.6s-4.6 3.2-6.8 4.6Z"
+        fill="url(#ag-nav-grad)"
+      />
+    </svg>
+  );
+}
+
 export function App() {
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("wb-theme") !== "light";
+    } catch {
+      return true;
+    }
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mainMode, setMainMode] = useState<MainMode>("chat");
   const [rightTab, setRightTab] = useState<RightTab>("notes");
   const [rightWidthPct, setRightWidthPct] = useState(50);
@@ -109,6 +137,15 @@ export function App() {
   const [liveContextByThread, setLiveContextByThread] = useState<
     Record<string, { used: number; size: number }>
   >({});
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    try {
+      window.localStorage.setItem("wb-theme", dark ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
+  }, [dark]);
 
   // 多项目与每项目独立会话线程状态
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
@@ -777,185 +814,200 @@ export function App() {
 
   const theme = dark
     ? {
-        shell: "bg-zinc-950 text-zinc-100",
-        sidebar: "bg-zinc-900/70 border-zinc-800",
-        panel: "bg-zinc-950 border-zinc-800",
-        surface: "bg-zinc-900/60 border-zinc-800",
-        muted: "text-zinc-400",
-        subtle: "text-zinc-500",
-        activeItem: "bg-zinc-800 text-zinc-100",
-        hoverItem: "text-zinc-400 hover:bg-zinc-800/50 hover:text-zinc-200",
-        input: "bg-zinc-900 border-zinc-800 text-zinc-100",
+        shell: "bg-[#141518] text-[#eef1f6]",
+        sidebar: "wb-sidebar-glass border-white/[0.075]",
+        panel: "bg-[#141518] border-white/[0.075]",
+        surface: "bg-white/[0.035] border-white/[0.075]",
+        muted: "text-[#b2bac6]",
+        subtle: "text-[#747d8c]",
+        activeItem: "wb-pill-active text-[#eef1f6] font-medium",
+        hoverItem:
+          "text-[#b2bac6] hover:bg-white/[0.05] hover:text-[#eef1f6]",
+        input:
+          "bg-[#1b1f26] border-white/[0.09] text-[#eef1f6] placeholder:text-[#747d8c]",
       }
     : {
-        shell: "bg-white text-zinc-900",
-        sidebar: "bg-zinc-50 border-zinc-200/80",
-        panel: "bg-white border-zinc-200/80",
-        surface: "bg-zinc-50/80 border-zinc-200/80",
-        muted: "text-zinc-500",
-        subtle: "text-zinc-400",
-        activeItem: "bg-zinc-200/70 text-zinc-900 font-medium",
-        hoverItem: "text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900",
-        input: "bg-white border-zinc-200 text-zinc-900",
+        shell: "bg-white text-[#111827]",
+        sidebar: "wb-sidebar-glass border-slate-900/[0.08]",
+        panel: "bg-white border-slate-900/[0.08]",
+        surface: "bg-[#f7f8fa] border-slate-900/[0.08]",
+        muted: "text-[#4b5563]",
+        subtle: "text-[#8c95a3]",
+        activeItem: "wb-pill-active text-[#111827] font-medium",
+        hoverItem:
+          "text-[#4b5563] hover:bg-slate-900/[0.045] hover:text-[#111827]",
+        input:
+          "bg-white border-slate-900/[0.12] text-[#111827] placeholder:text-[#8c95a3]",
       };
+
+  const recentThreads = projectThreads;
 
   return (
     <div className={`flex h-screen w-screen overflow-hidden ${theme.shell}`}>
-      {/* 第 1 栏：左侧导航与项目会话树 */}
-      <aside
-        className={`flex w-56 shrink-0 flex-col justify-between border-r ${theme.sidebar}`}
-      >
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            data-tauri-drag-region
-            className="flex h-11 items-center justify-end px-3"
-          >
-            <span className={`text-[11px] font-medium ${theme.subtle}`}>
-              {isTauri ? "Tauri v2" : "Web Preview"}
-            </span>
-          </div>
-
-          <div className="space-y-1 px-2.5">
-            <button
-              type="button"
-              onClick={() => void handleNewChat()}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                mainMode === "chat" ? theme.activeItem : theme.hoverItem
-              }`}
+      {/* 第 1 栏：macOS 磨砂曜石风格左侧导航栏（对齐 docs/DESIGN.md） */}
+      {sidebarOpen && (
+        <aside
+          className={`flex w-[228px] shrink-0 flex-col justify-between border-r ${theme.sidebar}`}
+        >
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* 顶部标题栏：为 macOS 三色红绿灯留出安全区 + 折叠图标 */}
+            <div
+              data-tauri-drag-region
+              className="flex h-11 shrink-0 items-center justify-between pr-2.5 pl-[76px]"
             >
-              <MessageSquarePlus className="h-4 w-4" />
-              <span>新聊天</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMainMode("customize")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                mainMode === "customize" ? theme.activeItem : theme.hoverItem
-              }`}
-            >
-              <Cpu className="h-4 w-4" />
-              <span>自定义 · 记忆与 ACP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab("notes")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                rightTab === "notes" ? theme.activeItem : theme.hoverItem
-              }`}
-            >
-              <BookOpen className="h-4 w-4" />
-              <span>笔记知识库</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab("canvas")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                rightTab === "canvas" ? theme.activeItem : theme.hoverItem
-              }`}
-            >
-              <PenTool className="h-4 w-4" />
-              <span>无限画布</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab("browser")}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                rightTab === "browser" ? theme.activeItem : theme.hoverItem
-              }`}
-            >
-              <Globe className="h-4 w-4" />
-              <span>内置浏览器</span>
-            </button>
-          </div>
-
-          <div className="mt-5 flex-1 overflow-y-auto px-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className={`text-[11px] font-medium ${theme.subtle}`}>
-                项目 ({projectsQuery.data?.length ?? 1})
-              </span>
               <button
                 type="button"
-                onClick={() => {
-                  setAddProjectError(null);
-                  setShowAddProject((v) => !v);
-                }}
-                className={`rounded p-1 transition ${theme.hoverItem}`}
-                title="添加本地项目文件夹"
+                onClick={() => setSidebarOpen(false)}
+                className={`rounded-md p-1 transition ${theme.hoverItem}`}
+                title="收起左侧栏"
               >
-                <FolderPlus className="h-3.5 w-3.5" />
+                <PanelLeft className="h-4 w-4" strokeWidth={1.65} />
               </button>
+              <span className={`text-[10px] font-medium ${theme.subtle}`}>
+                {agyAgent?.installed ? "● ACP" : "Offline"}
+              </span>
             </div>
 
-            {showAddProject && (
-              <div
-                className={`mb-3 space-y-2 rounded-lg border p-2.5 text-xs ${theme.surface}`}
+            {/* 一级功能导航：紧凑细线图标 + 胶囊选中态 */}
+            <nav className="space-y-0.5 px-2.5">
+              <button
+                type="button"
+                onClick={() => void handleNewChat()}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  mainMode === "chat"
+                    ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium hover:bg-white/[0.05]`
+                    : theme.hoverItem
+                }`}
               >
+                <SquarePen className="h-4 w-4 shrink-0" strokeWidth={1.65} />
+                <span>新聊天</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("notes")}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  rightTab === "notes" ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <NotebookPen className="h-4 w-4 shrink-0" strokeWidth={1.65} />
+                <span>笔记</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("canvas")}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  rightTab === "canvas" ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <Shapes className="h-4 w-4 shrink-0" strokeWidth={1.65} />
+                <span>画布</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMainMode("customize")}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  mainMode === "customize" ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <Puzzle className="h-4 w-4 shrink-0" strokeWidth={1.65} />
+                <span>拓展</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("browser")}
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  rightTab === "browser" ? theme.activeItem : theme.hoverItem
+                }`}
+              >
+                <Globe className="h-4 w-4 shrink-0" strokeWidth={1.65} />
+                <span>浏览器</span>
+              </button>
+            </nav>
+
+            {/* 可滚动工作区：项目 + 最近会话（底部带平滑渐隐遮罩） */}
+            <div className="wb-scroll-fade mt-5 flex-1 overflow-y-auto px-2.5 pb-6">
+              {/* 项目区 */}
+              <div className="mb-1.5 flex items-center justify-between px-2">
+                <span className={`text-[11px] font-medium ${theme.subtle}`}>
+                  项目
+                </span>
                 <button
                   type="button"
-                  onClick={() => void handlePickNativeFolder()}
-                  disabled={addProjectMutation.isPending}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>选择本机文件夹</span>
-                </button>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!manualProjectPath.trim()) return;
-                    addProjectMutation.mutate({ path: manualProjectPath });
+                  onClick={() => {
+                    setAddProjectError(null);
+                    setShowAddProject((v) => !v);
                   }}
-                  className="space-y-1.5"
+                  className={`rounded p-1 transition ${theme.hoverItem}`}
+                  title="添加本地项目文件夹"
                 >
-                  <input
-                    value={manualProjectPath}
-                    onChange={(e) => setManualProjectPath(e.target.value)}
-                    placeholder="或粘贴路径如 ~/Projects/app"
-                    className={`w-full rounded border px-2 py-1 font-mono text-[11px] outline-none ${theme.input}`}
-                  />
-                  <div className="flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowAddProject(false)}
-                      className={`px-1.5 py-0.5 text-[11px] ${theme.muted}`}
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={
-                        !manualProjectPath.trim() ||
-                        addProjectMutation.isPending
-                      }
-                      className={`rounded border px-2 py-0.5 text-[11px] font-medium ${theme.panel}`}
-                    >
-                      添加
-                    </button>
-                  </div>
-                </form>
-                {addProjectError && (
-                  <p className="text-[11px] text-red-500">{addProjectError}</p>
-                )}
+                  <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.65} />
+                </button>
               </div>
-            )}
 
-            <div className="space-y-1">
-              {projectsQuery.data?.map((proj) => {
-                const isSelected = proj.id === activeProjectId;
-                const threads = threadsByProject[proj.id] ?? [
-                  {
-                    id: `conv_${proj.id}_default`,
-                    projectId: proj.id,
-                    title: "默认对话",
-                    messages: [],
-                  },
-                ];
-                return (
-                  <div key={proj.id} className="space-y-0.5">
+              {showAddProject && (
+                <div
+                  className={`mb-3 space-y-2 rounded-xl border p-2.5 text-xs ${theme.surface}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handlePickNativeFolder()}
+                    disabled={addProjectMutation.isPending}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>选择本机文件夹</span>
+                  </button>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!manualProjectPath.trim()) return;
+                      addProjectMutation.mutate({ path: manualProjectPath });
+                    }}
+                    className="space-y-1.5"
+                  >
+                    <input
+                      value={manualProjectPath}
+                      onChange={(e) => setManualProjectPath(e.target.value)}
+                      placeholder="或粘贴路径如 ~/Projects/app"
+                      className={`w-full rounded-lg border px-2 py-1 font-mono text-[11px] outline-none ${theme.input}`}
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddProject(false)}
+                        className={`px-1.5 py-0.5 text-[11px] ${theme.muted}`}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          !manualProjectPath.trim() ||
+                          addProjectMutation.isPending
+                        }
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${theme.panel}`}
+                      >
+                        添加
+                      </button>
+                    </div>
+                  </form>
+                  {addProjectError && (
+                    <p className="text-[11px] text-rose-400">
+                      {addProjectError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-0.5">
+                {projectsQuery.data?.map((proj) => {
+                  const isSelected = proj.id === activeProjectId;
+                  return (
                     <div
-                      className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${
+                      key={proj.id}
+                      className={`group flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
                         isSelected
-                          ? "font-medium"
+                          ? `${dark ? "text-[#eef1f6]" : "text-[#111827]"} font-medium`
                           : theme.hoverItem
                       }`}
                     >
@@ -969,9 +1021,15 @@ export function App() {
                         title={proj.path}
                       >
                         {isSelected ? (
-                          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <FolderGit2
+                            className="h-4 w-4 shrink-0 text-emerald-400"
+                            strokeWidth={1.65}
+                          />
                         ) : (
-                          <Folder className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                          <Folder
+                            className="h-4 w-4 shrink-0 opacity-75"
+                            strokeWidth={1.65}
+                          />
                         )}
                         <span className="truncate">{proj.name}</span>
                       </button>
@@ -979,157 +1037,154 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => removeProjectMutation.mutate(proj.id)}
-                          className="hidden rounded p-0.5 text-zinc-400 hover:text-red-500 group-hover:block"
+                          className="hidden rounded p-0.5 text-zinc-400 hover:text-rose-400 group-hover:block"
                           title="从工作台列表移除（不会删除硬盘文件）"
                         >
                           <X className="h-3 w-3" />
                         </button>
                       )}
                     </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setRightTab("git")}
+                  className={`flex w-full items-center justify-between rounded-[10px] py-1.5 pr-2.5 pl-7 text-[12px] transition ${
+                    rightTab === "git" ? theme.activeItem : theme.hoverItem
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <GitBranch className="h-3.5 w-3.5 opacity-75" strokeWidth={1.65} />
+                    <span>Git 变更验收</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-amber-400">
+                    {gitQuery.data?.changes.length ?? 0}
+                  </span>
+                </button>
+              </div>
 
-                    {isSelected && (
-                      <div className="space-y-0.5 pl-4">
-                        {threads.map((thread) => (
-                          <div
-                            key={thread.id}
-                            className={`group/thread flex items-center justify-between rounded-md px-2.5 py-1 text-xs transition ${
-                              mainMode === "chat" && thread.id === activeThreadId
-                                ? theme.activeItem
-                                : theme.hoverItem
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveThreadIdByProject((prev) => ({
-                                  ...prev,
-                                  [proj.id]: thread.id,
-                                }));
-                                setMainMode("chat");
-                              }}
-                              className="min-w-0 flex-1 truncate text-left"
-                            >
-                              {thread.title}
-                            </button>
-                            {threads.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleDeleteThread(proj.id, thread.id)
-                                }
-                                className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:text-red-500 group-hover/thread:block"
-                                title="删除该历史对话"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
-                        ))}
+              {/* 最近会话区（对齐 qianyu 截图：每行带 Agent 徽章 + 胶囊激活态） */}
+              <div className="mt-5 mb-1.5 px-2">
+                <span className={`text-[11px] font-medium ${theme.subtle}`}>
+                  最近
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {recentThreads.map((thread) => {
+                  const isActive =
+                    mainMode === "chat" && thread.id === activeThreadId;
+                  return (
+                    <div
+                      key={thread.id}
+                      className={`group/thread flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                        isActive ? theme.activeItem : theme.hoverItem
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveThreadIdByProject((prev) => ({
+                            ...prev,
+                            [activeProjectId]: thread.id,
+                          }));
+                          setMainMode("chat");
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <AntigravityMiniGlyph className="h-3.5 w-3.5" />
+                        <span className="truncate">{thread.title}</span>
+                      </button>
+                      {recentThreads.length > 1 && (
                         <button
                           type="button"
-                          onClick={() => setRightTab("git")}
-                          className={`flex w-full items-center justify-between rounded-md px-2.5 py-1 text-xs transition ${
-                            rightTab === "git"
-                              ? theme.activeItem
-                              : theme.hoverItem
-                          }`}
+                          onClick={() =>
+                            void handleDeleteThread(activeProjectId, thread.id)
+                          }
+                          className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:text-rose-400 group-hover/thread:block"
+                          title="删除该历史对话"
                         >
-                          <span className="truncate">Git 变更验收</span>
-                          <span className="font-mono text-[10px] text-amber-500">
-                            {gitQuery.data?.changes.length ?? 0}
-                          </span>
+                          <X className="h-3 w-3" />
                         </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="space-y-2 p-3">
-          <div className={`rounded-lg border p-2.5 text-[11px] ${theme.surface}`}>
-            <div className="flex items-center justify-between">
-              <span className={theme.muted}>Antigravity CLI</span>
-              <span
-                className={
-                  agyAgent?.installed ? "text-emerald-500" : "text-amber-500"
-                }
+          {/* 底部固定操作区：用量浮窗 + 云备份 + 设置与主题切换 */}
+          <div className="space-y-1.5 px-2.5 pt-1 pb-2.5">
+            <div className="space-y-1">
+              <UsageMonitor
+                dark={dark}
+                conversationId={activeThreadId}
+                isStreaming={isStreamingChat}
+                liveContext={liveContextByThread[activeThreadId] ?? null}
+                detailsOpen={usageDetailsOpen}
+                onDetailsOpenChange={setUsageDetailsOpen}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (backupStatusQuery.data?.remoteUrl) {
+                    syncBackupMutation.mutate();
+                  } else {
+                    setMainMode("customize");
+                  }
+                }}
+                disabled={syncBackupMutation.isPending}
+                className={`flex w-full items-center justify-between rounded-[10px] border px-2.5 py-1.5 text-[11px] transition ${theme.surface} hover:border-emerald-400/40`}
+                title="一键备份记忆、历史对话、笔记和画布到 GitHub 私有仓库"
               >
-                {agyAgent?.installed ? "● 已就绪" : "未安装"}
-              </span>
-            </div>
-            <div className="mt-1 flex items-center justify-between">
-              <span className={theme.muted}>Pinned 记忆</span>
-              <span className="font-mono font-medium">
-                {healthQuery.data?.pinnedMemoryCount ?? 0} 条
-              </span>
-            </div>
-            <UsageMonitor
-              dark={dark}
-              conversationId={activeThreadId}
-              isStreaming={isStreamingChat}
-              liveContext={liveContextByThread[activeThreadId] ?? null}
-              detailsOpen={usageDetailsOpen}
-              onDetailsOpenChange={setUsageDetailsOpen}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (backupStatusQuery.data?.remoteUrl) {
-                  syncBackupMutation.mutate();
-                } else {
-                  setMainMode("customize");
-                }
-              }}
-              disabled={syncBackupMutation.isPending}
-              className={`mt-2 flex w-full items-center justify-between rounded-md border px-2 py-1 text-[11px] transition ${theme.panel} hover:border-emerald-500/50`}
-              title="一键备份记忆、历史对话、笔记和画布到 GitHub 私有仓库"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Cloud className="h-3.5 w-3.5 text-emerald-500" />
-                <span>
-                  {syncBackupMutation.isPending
-                    ? "备份同步中..."
-                    : backupStatusQuery.data?.remoteUrl
-                      ? "一键云备份"
-                      : "配置云备份"}
+                <span className="inline-flex items-center gap-1.5">
+                  <Cloud className="h-3.5 w-3.5 text-emerald-400" strokeWidth={1.65} />
+                  <span>
+                    {syncBackupMutation.isPending
+                      ? "备份同步中..."
+                      : backupStatusQuery.data?.remoteUrl
+                        ? "一键云备份"
+                        : "配置云备份"}
+                  </span>
                 </span>
-              </span>
-              <span className="font-mono text-[10px] text-amber-500">
-                {(backupStatusQuery.data?.dirtyDataCount ?? 0) +
-                  (backupStatusQuery.data?.aheadCount ?? 0) >
-                0
-                  ? `待同步 ${(backupStatusQuery.data?.dirtyDataCount ?? 0) + (backupStatusQuery.data?.aheadCount ?? 0)}`
-                  : "已同步"}
-              </span>
-            </button>
+                <span className="font-mono text-[10px] text-amber-400">
+                  {(backupStatusQuery.data?.dirtyDataCount ?? 0) +
+                    (backupStatusQuery.data?.aheadCount ?? 0) >
+                  0
+                    ? `待同步 ${(backupStatusQuery.data?.dirtyDataCount ?? 0) + (backupStatusQuery.data?.aheadCount ?? 0)}`
+                    : "已同步"}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setMainMode("customize")}
+                className={`flex flex-1 items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-[13px] transition ${
+                  mainMode === "customize" ? theme.activeItem : theme.hoverItem
+                }`}
+                title="自定义与设置"
+              >
+                <Settings className="h-4 w-4" strokeWidth={1.65} />
+                <span>设置</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDark((d) => !d)}
+                className={`rounded-[10px] p-1.5 transition ${theme.hoverItem}`}
+                title="切换浅色 / 深色主题"
+              >
+                {dark ? (
+                  <Sun className="h-4 w-4" strokeWidth={1.65} />
+                ) : (
+                  <Moon className="h-4 w-4" strokeWidth={1.65} />
+                )}
+              </button>
+            </div>
           </div>
-          <div className="flex items-center justify-between px-1">
-            <button
-              type="button"
-              onClick={() => setMainMode("customize")}
-              className={`rounded-md p-1.5 ${theme.hoverItem}`}
-              title="自定义与设置"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDark((d) => !d)}
-              className={`rounded-md p-1.5 ${theme.hoverItem}`}
-              title="切换浅色 / 深色主题"
-            >
-              {dark ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-        </div>
-      </aside>
+        </aside>
+      )}
 
       {/* 第 2 栏：中间核心工作区 */}
       <section
@@ -1137,9 +1192,21 @@ export function App() {
       >
         <header
           data-tauri-drag-region
-          className={`flex h-11 shrink-0 items-center justify-between border-b px-4 text-xs ${theme.panel}`}
+          className={`flex h-11 shrink-0 items-center justify-between border-b pr-4 text-xs ${
+            sidebarOpen ? "pl-4" : "pl-[76px]"
+          } ${theme.panel}`}
         >
           <div className="flex items-center gap-2 font-medium">
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className={`mr-1 rounded-md p-1 transition ${theme.hoverItem}`}
+                title="展开左侧栏"
+              >
+                <PanelLeft className="h-4 w-4" strokeWidth={1.65} />
+              </button>
+            )}
             <span>{activeProjectName}</span>
             <span className={theme.subtle}>/</span>
             <span className="max-w-[200px] truncate">
@@ -1151,7 +1218,7 @@ export function App() {
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${theme.surface}`}
           >
-            <Pin className="h-3 w-3 text-emerald-500" />
+            <Pin className="h-3 w-3 text-emerald-400" />
             前置记忆 {healthQuery.data?.pinnedMemoryCount ?? 0}
           </span>
         </header>
@@ -1225,8 +1292,8 @@ export function App() {
                       className={`max-w-[92%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                         msg.role === "user"
                           ? dark
-                            ? "bg-zinc-800 text-zinc-100"
-                            : "bg-zinc-100 text-zinc-900"
+                            ? "bg-white/[0.085] text-[#eef1f6]"
+                            : "bg-[#eef0f4] text-[#111827]"
                           : `border ${theme.surface}`
                       }`}
                     >

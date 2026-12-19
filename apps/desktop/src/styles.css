@@ -1,1 +1,98 @@
 @import "tailwindcss";
+
+:root {
+  --wb-canvas: #ffffff;
+  --wb-sidebar: #f2f4f7;
+  --wb-sidebar-sheen: linear-gradient(180deg, #f5f7fa 0%, #eff2f6 100%);
+  --wb-surface: #f7f8fa;
+  --wb-elevated: rgba(255, 255, 255, 0.95);
+  --wb-pill-active: rgba(15, 23, 42, 0.075);
+  --wb-pill-hover: rgba(15, 23, 42, 0.045);
+  --wb-border: rgba(15, 23, 42, 0.08);
+  --wb-border-strong: rgba(15, 23, 42, 0.14);
+  --wb-text: #111827;
+  --wb-text-secondary: #4b5563;
+  --wb-text-tertiary: #8c95a3;
+  color-scheme: light;
+}
+
+.dark {
+  --wb-canvas: #141518;
+  --wb-sidebar: #1d2229;
+  --wb-sidebar-sheen: linear-gradient(
+    180deg,
+    #232933 0%,
+    #1d222a 42%,
+    #191d24 100%
+  );
+  --wb-surface: #20252d;
+  --wb-elevated: rgba(38, 42, 50, 0.94);
+  --wb-pill-active: rgba(255, 255, 255, 0.095);
+  --wb-pill-hover: rgba(255, 255, 255, 0.05);
+  --wb-border: rgba(255, 255, 255, 0.075);
+  --wb-border-strong: rgba(255, 255, 255, 0.13);
+  --wb-text: #eef1f6;
+  --wb-text-secondary: #b2bac6;
+  --wb-text-tertiary: #747d8c;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--wb-canvas);
+  color: var(--wb-text);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-sidebar-glass {
+  background: var(--wb-sidebar-sheen);
+}
+
+.wb-pill-active {
+  background-color: var(--wb-pill-active);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.wb-scroll-fade {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black 88%,
+    transparent 100%
+  );
+}
+
+/* 克制的 macOS 原生细滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 138, 155, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 138, 155, 0.42);
+}

@@ -674,34 +674,36 @@ export function UsageMonitor({
   const palette = dark
     ? {
         popover:
-          "bg-[#2c2d31]/95 border-white/10 text-zinc-100 shadow-2xl backdrop-blur-xl",
-        tabShell: "bg-black/20 border-white/[0.08]",
-        tabActive: "bg-white/[0.14] text-zinc-50 border border-white/15 shadow-sm",
-        tabIdle: "text-zinc-400 hover:text-zinc-200 border border-transparent",
-        drawer: "bg-zinc-950 border-zinc-800 text-zinc-100",
-        card: "bg-white/[0.04] border-white/[0.08]",
+          "bg-[#262a32]/95 border-white/[0.11] text-[#eef1f6] shadow-2xl backdrop-blur-2xl",
+        tabShell: "bg-black/25 border-white/[0.08]",
+        tabActive:
+          "bg-white/[0.12] text-[#eef1f6] border border-white/[0.14] shadow-sm",
+        tabIdle: "text-[#b2bac6] hover:text-[#eef1f6] border border-transparent",
+        drawer: "bg-[#141518] border-white/[0.09] text-[#eef1f6]",
+        card: "bg-white/[0.035] border-white/[0.075]",
         subtleCard: "bg-black/20 border-white/[0.06]",
-        muted: "text-zinc-400",
-        faint: "text-zinc-500",
-        track: "bg-white/10",
-        divider: "border-white/[0.08]",
-        hover: "hover:bg-white/[0.08]",
+        muted: "text-[#b2bac6]",
+        faint: "text-[#747d8c]",
+        track: "bg-white/[0.09]",
+        divider: "border-white/[0.075]",
+        hover: "hover:bg-white/[0.06]",
         pill: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
       }
     : {
         popover:
-          "bg-white/95 border-zinc-200/90 text-zinc-900 shadow-2xl backdrop-blur-xl",
-        tabShell: "bg-zinc-100 border-zinc-200/80",
-        tabActive: "bg-white text-zinc-900 border border-zinc-200 shadow-sm",
-        tabIdle: "text-zinc-500 hover:text-zinc-800 border border-transparent",
-        drawer: "bg-white border-zinc-200 text-zinc-900",
-        card: "bg-zinc-50/90 border-zinc-200/80",
-        subtleCard: "bg-zinc-100/70 border-zinc-200/70",
-        muted: "text-zinc-500",
-        faint: "text-zinc-400",
-        track: "bg-zinc-200/85",
-        divider: "border-zinc-200/80",
-        hover: "hover:bg-zinc-100",
+          "bg-white/95 border-slate-900/[0.11] text-[#111827] shadow-2xl backdrop-blur-2xl",
+        tabShell: "bg-[#f2f4f7] border-slate-900/[0.08]",
+        tabActive:
+          "bg-white text-[#111827] border border-slate-900/[0.1] shadow-sm",
+        tabIdle: "text-[#4b5563] hover:text-[#111827] border border-transparent",
+        drawer: "bg-white border-slate-900/[0.09] text-[#111827]",
+        card: "bg-[#f7f8fa] border-slate-900/[0.08]",
+        subtleCard: "bg-[#eef0f4]/70 border-slate-900/[0.07]",
+        muted: "text-[#4b5563]",
+        faint: "text-[#8c95a3]",
+        track: "bg-slate-900/[0.09]",
+        divider: "border-slate-900/[0.08]",
+        hover: "hover:bg-slate-900/[0.05]",
         pill: "bg-indigo-50 text-indigo-600 border-indigo-200",
       };
 
@@ -724,10 +726,10 @@ export function UsageMonitor({
       <button
         type="button"
         onClick={() => setPopoverOpen((v) => !v)}
-        className={`mt-2 flex w-full items-center justify-between rounded-md border px-2 py-1 text-[11px] transition ${
+        className={`flex w-full items-center justify-between rounded-[10px] border px-2.5 py-1.5 text-[11px] transition ${
           dark
-            ? "border-zinc-800 bg-zinc-950/70 hover:border-emerald-500/50"
-            : "border-zinc-200 bg-white hover:border-emerald-400/70"
+            ? "border-white/[0.075] bg-white/[0.035] hover:border-emerald-400/40"
+            : "border-slate-900/[0.08] bg-[#f7f8fa] hover:border-emerald-400/60"
         }`}
         title="查看订阅套餐剩余、本机用量与 Token 活动"
       >
